@@ -11,6 +11,7 @@ import {
   type InviteContext,
 } from "../db/booking-repo";
 import { getWritableConnectionForUser } from "../db/sync-repo";
+import { recordCalendarWrite } from "../db/booking-time-import";
 import { deleteEvent, insertEvent, patchEventTime } from "../sync/google";
 import { isMailerConfigured, sendInviteMail } from "../notifications/mailer";
 import { isKickoffDeliveryBooking, queueKickoffReminder } from "../db/kickoff-delivery-repo";
@@ -170,6 +171,7 @@ async function syncGoogleEvent(ctx: InviteContext, kind: InviteKind): Promise<bo
         console.error(`[jobs] google event patch for ${booking.id} failed: ${r.error.message}`);
         return false; // ICS REQUEST with bumped SEQUENCE covers the move
       }
+      await recordCalendarWrite(booking.id, r.value);
       return true;
     }
 
@@ -203,6 +205,7 @@ async function syncGoogleEvent(ctx: InviteContext, kind: InviteKind): Promise<bo
       return false;
     }
     await setGoogleEventId(booking.id, r.value.eventId);
+    await recordCalendarWrite(booking.id, r.value);
     console.log(`[jobs] google event created for ${booking.id}`);
     return true;
   } catch (e) {

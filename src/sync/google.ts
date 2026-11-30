@@ -212,6 +212,9 @@ export async function watchEvents(args: {
 // to attendees, which Gmail renders — unlike a third-party iTIP REQUEST whose
 // From does not match the ORGANIZER.
 
+/** The event version a write produced, as Google reports it. */
+export type CalendarWriteVersion = { updated?: string; etag?: string };
+
 export type CalendarEventInput = {
   summary: string;
   description?: string;
@@ -226,7 +229,7 @@ export async function insertEvent(args: {
   accessToken: string;
   calendarId: string;
   event: CalendarEventInput;
-}): Promise<Result<{ eventId: string }, GoogleApiError>> {
+}): Promise<Result<{ eventId: string } & CalendarWriteVersion, GoogleApiError>> {
   let res: Response;
   try {
     res = await fetch(
@@ -269,11 +272,11 @@ export async function insertEvent(args: {
       message: `events.insert returned ${res.status}`,
     });
   }
-  const body = (await res.json()) as { id?: string };
+  const body = (await res.json()) as { id?: string } & CalendarWriteVersion;
   if (!body.id) {
     return err({ kind: "http_error", status: res.status, message: "events.insert response missing id" });
   }
-  return ok({ eventId: body.id });
+  return ok({ eventId: body.id, updated: body.updated, etag: body.etag });
 }
 
 export async function patchEventTime(args: {
@@ -282,7 +285,7 @@ export async function patchEventTime(args: {
   eventId: string;
   startIso: string;
   endIso: string;
-}): Promise<Result<void, GoogleApiError>> {
+}): Promise<Result<CalendarWriteVersion, GoogleApiError>> {
   let res: Response;
   try {
     res = await fetch(
@@ -309,7 +312,8 @@ export async function patchEventTime(args: {
       message: `events.patch returned ${res.status}`,
     });
   }
-  return ok(undefined);
+  const body = (await res.json().catch(() => ({}))) as CalendarWriteVersion;
+  return ok({ updated: body.updated, etag: body.etag });
 }
 
 export async function deleteEvent(args: {
