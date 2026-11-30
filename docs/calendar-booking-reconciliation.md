@@ -25,3 +25,24 @@ table; already imported times remain valid. Recover a blocked identity/version
 only after checking the organizer event and delivery history; do not manufacture
 email receipts. An existing organizer connection can be queued with
 `enqueueSync(connectionId, {forceFull:true})` to replay its current sync window.
+
+## Standard bookings
+
+`importBookingTimeChanges` (`src/db/booking-time-import.ts`) does the same for
+every other booking with a Google event: when the organizer moves the event in
+their own calendar, the next sync records a `rescheduled` event marked
+`calendarObserved` and moves the booking. Reminders, the dashboard and
+availability then follow the new time; the 24-hour reminder re-arms for it
+under the usual rules. No email or Google write is sent.
+
+Only the organizer's copy counts: the event's organizer must be the synced
+calendar and the booking's first host must own it, so attendee copies (which
+share the event id) are ignored. Cancellations and all-day conversions are not
+imported.
+
+A move made in Calpaca must reach Google before Google is trusted again. The
+invite job records each successful insert or patch in
+`booking_calendar_observations`; until a write newer than the last Calpaca
+move is recorded, the old Google time is never imported back. If that patch
+fails, Google moves for the booking stay ignored until a later Calpaca write
+succeeds.

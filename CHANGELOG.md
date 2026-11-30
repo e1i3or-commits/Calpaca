@@ -7,6 +7,10 @@ tracked with annotated Git tags named `v<version>`.
 
 ### User-facing improvements
 
+- A meeting moved by its organizer in Google Calendar now moves in Calpaca
+  too. Reminders previously went out for the original time, a day before a
+  meeting that was no longer happening then.
+
 - **Move this meeting** explains a missing time. After a date is picked it
   lists when a required teammate is busy and the first open time, or says the
   team has no free gap long enough that day. The time list reads **No times on
