@@ -88,13 +88,14 @@ describe("admin booking routes", () => {
     }));
 
     const response = await router.request(
-      "/api/me/bookings?filter=past&status=cancelled&page=2&pageSize=1&timezone=America%2FNew_York",
+      "/api/me/bookings?filter=past&status=cancelled&search=%20ada%20&page=2&pageSize=1&timezone=America%2FNew_York",
     );
     expect(response.status).toBe(200);
     expect(captured).toEqual({
       userId: USER_ID,
       filter: "past",
       status: "cancelled",
+      search: "ada",
       page: 2,
       pageSize: 1,
       now: NOW,
@@ -227,6 +228,20 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("admin booking persistence", () 
       }, db);
       expect(page.total).toBe(1);
       expect(page.bookings[0]?.id).toBe(booking.id);
+
+      const searchPast = (search: string) => listBookingsForUser({
+        userId: owner.id,
+        filter: "past",
+        search,
+        page: 1,
+        pageSize: 20,
+        now: NOW,
+      }, db);
+      expect((await searchPast("INVITEE admin")).total).toBe(1);
+      expect((await searchPast("admin intro")).total).toBe(1);
+      expect((await searchPast("invitee-admin@")).total).toBe(1);
+      expect((await searchPast("intro invitee")).total).toBe(1);
+      expect((await searchPast("intro nobody")).total).toBe(0);
 
       const before = await getBookingDetailForUser(booking.id, owner.id, db);
       expect(before?.inviteeNotes).toBe("Persistence note");

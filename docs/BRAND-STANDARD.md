@@ -65,6 +65,8 @@ control.
 | `Input`, `Textarea`, `Label` | `ui/input.tsx`, `ui/textarea.tsx`, `ui/label.tsx` | Always pair a field with a visible label |
 | `Sheet` | `ui/sheet.tsx` | The add/edit surface (below); sizes `md`, `lg`, `xl` (multi-section editors) |
 | `FormSection`, `ChoiceList` | `ui/form-section.tsx` | A titled group of fields or choices (below) |
+| `ListSearch`, `NoListMatches` | `ui/list-search.tsx` | Search box above a list, with an optional `FilterButton`; the no-matches state |
+| `ListFilterSheet` | `ui/list-filter-sheet.tsx` | The Filters sheet: single-choice groups, **Reset** and **Done** |
 | `BrandMark` | `brand-mark.tsx` | The alpaca mark |
 | `AvatarUpload` | `avatar-upload.tsx` | Photo picker; never show a raw `<input type="file">` |
 | `AlpacaLoader` | `alpaca-loader.tsx` | Full-section loading state |
@@ -126,7 +128,11 @@ closing navigates back to the list's URL.
   from `sm` up they sit beside the title at natural width.
 - **List filters:** search stays inline; every other filter lives behind one
   `FilterButton` (shows the active count) that opens a `Sheet` with **Reset**
-  and **Done**. No row of dropdowns above a list.
+  and **Done**. No row of dropdowns above a list. Every dashboard list uses
+  `ListSearch` and `ListFilterSheet`. Search needs every typed word to match
+  (`matchesSearch` in `web/src/lib/list-search.ts`). Each list's match rules
+  live in `web/src/lib/dashboard-list-filters.ts`. Lists that are loaded whole
+  filter in the browser. Bookings are paged, so their search runs on the server.
 - **Row actions:** a list row's actions are one segmented control (Copy link |
   Embed | Move) plus icon buttons for edit and delete; clicking the row's title
   opens the editor.

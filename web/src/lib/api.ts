@@ -1437,6 +1437,7 @@ export type AssignmentExplanation = {
 export function listAdminBookings(args: {
   filter: "upcoming" | "past";
   status?: AdminBooking["status"];
+  search?: string;
   page?: number;
   pageSize?: number;
   timezone: string;
@@ -1448,6 +1449,7 @@ export function listAdminBookings(args: {
     timezone: args.timezone,
   });
   if (args.status) params.set("status", args.status);
+  if (args.search?.trim()) params.set("search", args.search.trim());
   return request(`/api/me/bookings?${params}`);
 }
 

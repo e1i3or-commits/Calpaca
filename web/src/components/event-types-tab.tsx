@@ -38,6 +38,12 @@ import {
 import { themeOptions } from "@/lib/theme";
 import { errorText } from "@/lib/error-text";
 import { slugify } from "@/lib/format";
+import {
+  emptyEventTypeFilters,
+  isFilteringEventTypes,
+  matchesEventTypeFilters,
+} from "@/lib/event-type-filters";
+import { EventTypeFilterBar } from "@/components/event-type-filter-bar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -172,6 +178,7 @@ export function EventTypesTab({
   const [bookingBase, setBookingBase] = useState(window.location.origin);
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
+  const [filters, setFilters] = useState(emptyEventTypeFilters);
 
   const reload = useCallback(() => {
     listEventTypes()
@@ -411,6 +418,10 @@ export function EventTypesTab({
   // Treat that as Ungrouped rather than letting the event type vanish.
   const knownFolderIds = new Set(folders.map((f) => f.id));
   const isUngrouped = (et: AdminEventType) => !et.folderId || !knownFolderIds.has(et.folderId);
+  const filtering = isFilteringEventTypes(filters);
+  const visibleEventTypes = eventTypes?.filter((et) => matchesEventTypeFilters(et, filters)) ?? [];
+  const folderMatches = (folderId: string) => visibleEventTypes.filter((et) => et.folderId === folderId);
+  const visibleFolders = filtering ? folders.filter((folder) => folderMatches(folder.id).length > 0) : folders;
 
   return (
     <Card>
@@ -559,38 +570,52 @@ export function EventTypesTab({
             description="Create a bookable meeting with its own duration, hosts, availability, and location."
             action={<Button size="sm" onClick={() => onEdit("new")}><Plus className="h-4 w-4" /> Create an event type</Button>}
           />
-        ) : folders.length === 0 ? (
-          <ul className="flex flex-col gap-2">
-            {eventTypes.map(renderRow)}
-          </ul>
         ) : (
-          <div className="flex flex-col gap-4">
-            {folders.map((folder, index) => (
-              <FolderSection
-                key={folder.id}
-                folder={folder}
-                eventTypes={eventTypes.filter((et) => et.folderId === folder.id)}
-                collapsed={collapsed.has(folder.id)}
-                onToggle={() => toggleFolder(folder.id)}
-                renderRow={renderRow}
-                isFirst={index === 0}
-                isLast={index === folders.length - 1}
-                onRename={(name) => renameFolder(folder.id, name)}
-                onMoveUp={() => moveFolder(folder.id, -1)}
-                onMoveDown={() => moveFolder(folder.id, 1)}
-                onDelete={() => deleteFolder(folder)}
+          <>
+            <EventTypeFilterBar filters={filters} users={users} onChange={setFilters} />
+            {visibleEventTypes.length === 0 ? (
+              <ActionableEmptyState
+                title="No matching event types"
+                description="Try another search or clear the filters."
+                action={<Button size="sm" variant="outline" onClick={() => setFilters(emptyEventTypeFilters)}>Clear filters</Button>}
               />
-            ))}
-            {eventTypes.some(isUngrouped) && (
-              <FolderSection
-                folder={null}
-                eventTypes={eventTypes.filter(isUngrouped)}
-                collapsed={collapsed.has("ungrouped")}
-                onToggle={() => toggleFolder("ungrouped")}
-                renderRow={renderRow}
-              />
+            ) : folders.length === 0 ? (
+              <ul className="flex flex-col gap-2">
+                {visibleEventTypes.map(renderRow)}
+              </ul>
+            ) : (
+              <div className="flex flex-col gap-4">
+                {visibleFolders.map((folder) => {
+                  const index = folders.indexOf(folder);
+                  return (
+                    <FolderSection
+                      key={folder.id}
+                      folder={folder}
+                      eventTypes={folderMatches(folder.id)}
+                      collapsed={!filtering && collapsed.has(folder.id)}
+                      onToggle={() => toggleFolder(folder.id)}
+                      renderRow={renderRow}
+                      isFirst={index === 0}
+                      isLast={index === folders.length - 1}
+                      onRename={(name) => renameFolder(folder.id, name)}
+                      onMoveUp={() => moveFolder(folder.id, -1)}
+                      onMoveDown={() => moveFolder(folder.id, 1)}
+                      onDelete={() => deleteFolder(folder)}
+                    />
+                  );
+                })}
+                {visibleEventTypes.some(isUngrouped) && (
+                  <FolderSection
+                    folder={null}
+                    eventTypes={visibleEventTypes.filter(isUngrouped)}
+                    collapsed={!filtering && collapsed.has("ungrouped")}
+                    onToggle={() => toggleFolder("ungrouped")}
+                    renderRow={renderRow}
+                  />
+                )}
+              </div>
             )}
-          </div>
+          </>
         )}
         {eventTypes && (
           <BookingPagesManager
@@ -1671,29 +1696,31 @@ function EventTypeForm({
         open={openSections.has("hosts")}
         onToggle={toggleSection}
       >
-      <div className="flex flex-col gap-1.5">
-        <Label>{form.mode === "group" ? "Required hosts" : "Hosts"}</Label>
-        <PeoplePicker
-          users={users}
-          selected={requiredHosts}
-          max={form.mode === "solo" ? 1 : undefined}
-          fullHint="Solo events have one host. To add more, change Mode to Round robin or Group (all hosts)."
-          onChange={(ids) => setHosts(ids, optionalHosts)}
-        />
-      </div>
-      {form.mode === "group" && (
+      <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-1.5">
-          <Label>Optional attendees</Label>
+          <Label>{form.mode === "group" ? "Required hosts" : "Hosts"}</Label>
           <PeoplePicker
             users={users}
-            selected={optionalHosts}
-            onChange={(ids) => setHosts(requiredHosts, ids)}
+            selected={requiredHosts}
+            max={form.mode === "solo" ? 1 : undefined}
+            fullHint="Solo events have one host. To add more, change Mode to Round robin or Group (all hosts)."
+            onChange={(ids) => setHosts(ids, optionalHosts)}
           />
         </div>
-      )}
+        {form.mode === "group" && (
+          <div className="flex flex-col gap-1.5">
+            <Label>Optional attendees</Label>
+            <PeoplePicker
+              users={users}
+              selected={optionalHosts}
+              onChange={(ids) => setHosts(requiredHosts, ids)}
+            />
+          </div>
+        )}
+      </div>
       </EventTypeDisclosure>
 
-      <div className="sticky bottom-0 -mx-5 -mb-5 mt-2 flex justify-end gap-2 border-t border-border bg-background px-5 py-4 sm:-mx-6 sm:px-6">
+      <div className="sticky -bottom-5 -mx-5 -mb-5 mt-2 flex justify-end gap-2 border-t border-border bg-background px-5 py-4 sm:-mx-6 sm:px-6">
         <Button type="button" variant="outline" onClick={onCancel}>
           Cancel
         </Button>
