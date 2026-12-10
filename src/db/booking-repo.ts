@@ -1,6 +1,6 @@
 import { authorizeFollowupChange } from "./followup-change-authorization";
 import { authorizeInviteeChange } from "./onboarding-contact-state";
-import { and, asc, count, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, lt, or, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Temporal } from "@js-temporal/polyfill";
 import { guardKickoffBooking } from "./kickoff-booking-guard";
@@ -615,11 +615,24 @@ function adminScope(userId: string) {
   );
 }
 
+/** Every word must match the invitee name, invitee email or event type title. */
+function bookingSearchCondition(search: string) {
+  return and(...search.split(/\s+/).map((term) => {
+    const pattern = `%${term}%`;
+    return or(
+      ilike(bookings.inviteeName, pattern),
+      ilike(bookings.inviteeEmail, pattern),
+      ilike(eventTypes.title, pattern),
+    )!;
+  }))!;
+}
+
 export async function listBookingsForUser(
   input: {
     userId: string;
     filter: "upcoming" | "past";
     status?: string;
+    search?: string;
     page: number;
     pageSize: number;
     now: Temporal.Instant;
@@ -636,6 +649,7 @@ export async function listBookingsForUser(
     ...(input.workspaceId ? [eq(bookings.workspaceId, input.workspaceId)] : []),
     timeCondition,
     ...(input.status ? [eq(bookings.status, input.status)] : []),
+    ...(input.search?.trim() ? [bookingSearchCondition(input.search.trim())] : []),
   );
   const baseSelection = {
     id: bookings.id,

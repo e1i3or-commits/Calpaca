@@ -11,6 +11,8 @@ import {
   type PresentationOption,
 } from "@/lib/api";
 import { errorText } from "@/lib/error-text";
+import { matchesBookingPage } from "@/lib/dashboard-list-filters";
+import { ListSearch, NoListMatches } from "@/components/ui/list-search";
 import { slugify } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
@@ -45,6 +47,8 @@ export function BookingPagesManager({
   const [editing, setEditing] = useState<{ id: string | null; form: BookingPageInput } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const visiblePages = pages.filter((page) => matchesBookingPage(page, eventTypes, search));
   const reload = useCallback(() => {
     void listBookingPages().then(({ bookingPages }) => setPages(bookingPages))
       .catch((e: unknown) => setError(errorText(e)));
@@ -200,8 +204,19 @@ export function BookingPagesManager({
         </form>
         )}
       </Sheet>
-      <ul className="mt-4 flex flex-col gap-2">
-        {pages.map((page) => (
+      {pages.length > 0 && (
+        <div className="mt-4">
+          <ListSearch
+            label="Search booking pages"
+            placeholder="Search by title, link or event type"
+            value={search}
+            onChange={setSearch}
+          />
+        </div>
+      )}
+      {pages.length > 0 && visiblePages.length === 0 && <div className="mt-4"><NoListMatches /></div>}
+      <ul className="mt-4 flex flex-col gap-2 empty:hidden">
+        {visiblePages.map((page) => (
           <li key={page.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-3 text-sm">
             <span className="grow">
               <span className="font-medium">{page.title}</span>

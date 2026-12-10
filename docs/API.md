@@ -20,6 +20,13 @@ secret is shown once, stored only as a SHA-256 hash, and can be revoked at any
 time. Public booking endpoints do not require a session. Provider webhook
 authentication is described per operation.
 
+## Organizer booking list
+
+`GET /api/me/bookings` (and `/api/me/bookings.csv`) take `filter=upcoming|past`,
+an optional `status=confirmed|cancelled|no_show`, and an optional `search=`.
+Every word of `search` must appear in the invitee name, invitee email or event
+type title, ignoring case. The list also takes `page` and `pageSize` (max 100).
+
 ## Organizer booking changes
 
 Invitees cancel and reschedule with the tokens in their email links

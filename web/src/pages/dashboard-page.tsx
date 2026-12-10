@@ -150,6 +150,24 @@ import { CustomDomainsSection } from "@/components/custom-domains-section";
 import { SidebarSection } from "@/components/sidebar-section";
 import { AvatarUpload } from "@/components/avatar-upload";
 import { Sheet } from "@/components/ui/sheet";
+import { ListSearch, NoListMatches } from "@/components/ui/list-search";
+import { ListFilterSheet } from "@/components/ui/list-filter-sheet";
+import { matchesSearch } from "@/lib/list-search";
+import {
+  BOOKING_STATUS_FILTERS,
+  OFFER_STATUS_FILTERS,
+  OPEN_STATUS_FILTERS,
+  POLL_STATUS_FILTERS,
+  USER_ROLE_FILTERS,
+  USER_STATUS_FILTERS,
+  matchesManagedUser,
+  matchesMeetingPoll,
+  matchesOneOffOffer,
+  matchesRoutingForm,
+  matchesSchedule,
+  matchesSignupSheet,
+} from "@/lib/dashboard-list-filters";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { useModalBehavior } from "@/lib/use-modal-behavior";
 
 const TABS = [
@@ -1081,18 +1099,29 @@ function BookingsTab({
   initialSelected?: string;
 }) {
   const [filter, setFilter] = useState<"upcoming" | "past">("upcoming");
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState<AdminBooking["status"] | "">("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const debouncedSearch = useDebouncedValue(search.trim());
   const [bookings, setBookings] = useState<AdminBooking[] | null>(null);
   const [selected, setSelected] = useState<string | null>(initialSelected ?? null);
   const [error, setError] = useState<string | null>(null);
   const timezone = viewerTimezone();
+  const filtering = debouncedSearch !== "" || status !== "";
 
   const reload = useCallback(() => {
     setBookings(null);
     setError(null);
-    listAdminBookings({ filter, pageSize: 100, timezone })
+    listAdminBookings({ filter, status: status || undefined, search: debouncedSearch, pageSize: 100, timezone })
       .then((response) => setBookings(response.bookings))
       .catch((cause: unknown) => setError(errorText(cause)));
-  }, [filter, timezone]);
+  }, [filter, status, debouncedSearch, timezone]);
+  const exportQuery = new URLSearchParams({
+    filter,
+    timezone,
+    ...(status ? { status } : {}),
+    ...(debouncedSearch ? { search: debouncedSearch } : {}),
+  });
   const closeBookingDetails = useCallback(() => {
     if (window.history.state?.calpacaMeetingFromList) {
       if (selected) sessionStorage.setItem("calpaca:return-focus-booking", selected);
@@ -1153,19 +1182,43 @@ function BookingsTab({
         <div className="flex items-center gap-2">
           <span className="hidden text-xs text-muted-foreground sm:block">{timezone}</span>
           <Button variant="outline" size="sm" onClick={() => {
-            window.location.href = `/api/me/bookings.csv?filter=${filter}&timezone=${encodeURIComponent(timezone)}`;
+            window.location.href = `/api/me/bookings.csv?${exportQuery}`;
           }}><Download className="h-4 w-4" /> Export CSV</Button>
         </div>
       </div>
+      <div className="mb-4">
+        <ListSearch
+          label="Search bookings"
+          placeholder="Search by invitee, email or event type"
+          value={search}
+          onChange={setSearch}
+          filterCount={status ? 1 : 0}
+          onOpenFilters={() => setFiltersOpen(true)}
+        />
+      </div>
+      <ListFilterSheet
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        onReset={() => setStatus("")}
+        groups={[{
+          name: "booking-status",
+          title: "Status",
+          options: BOOKING_STATUS_FILTERS,
+          value: status,
+          onChange: (value) => setStatus(value as AdminBooking["status"] | ""),
+        }]}
+      />
 
       {error && <p role="alert" className="rounded-xl border border-destructive/20 bg-destructive/5 p-4 text-sm text-destructive">{error}</p>}
       {!error && bookings === null && <DashboardSkeleton />}
       {bookings?.length === 0 && (
         <div className="rounded-xl border border-dashed border-border p-10 text-center">
           <CalendarRange className="mx-auto h-6 w-6 text-muted-foreground" />
-          <p className="mt-3 font-medium">No {filter} bookings</p>
+          <p className="mt-3 font-medium">{filtering ? "No matching bookings" : `No ${filter} bookings`}</p>
           <p className="mt-1 text-sm text-muted-foreground">
-            {filter === "upcoming" ? "A little room to breathe." : "Your meeting history will collect here."}
+            {filtering
+              ? "Try another search or clear the filters."
+              : filter === "upcoming" ? "A little room to breathe." : "Your meeting history will collect here."}
           </p>
         </div>
       )}
@@ -1480,6 +1533,10 @@ function SignupSheetsTab() {
   const [questions, setQuestions] = useState([{ label: "", required: false }]);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const visibleSheets = sheets?.filter((sheet) => matchesSignupSheet(sheet, search, statusFilter)) ?? [];
   const reload = useCallback(() => {
     void listSignupSheets().then((result) => setSheets(result.sheets))
       .catch((cause: unknown) => setError(errorText(cause)));
@@ -1606,7 +1663,24 @@ function SignupSheetsTab() {
           </div>
       </Sheet>
       {sheets === null && <DashboardSkeleton />}
-      {sheets?.map((sheet) => (
+      {sheets && sheets.length > 0 && (
+        <ListSearch
+          label="Search sign-up sheets"
+          placeholder="Search by title, session or registrant"
+          value={search}
+          onChange={setSearch}
+          filterCount={statusFilter ? 1 : 0}
+          onOpenFilters={() => setFiltersOpen(true)}
+        />
+      )}
+      <ListFilterSheet
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        onReset={() => setStatusFilter("")}
+        groups={[{ name: "signup-status", title: "Status", options: OPEN_STATUS_FILTERS, value: statusFilter, onChange: setStatusFilter }]}
+      />
+      {sheets && sheets.length > 0 && visibleSheets.length === 0 && <NoListMatches />}
+      {visibleSheets.map((sheet) => (
         <Card key={sheet.id}>
           <CardHeader>
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1906,6 +1980,10 @@ function AvailabilityTroubleshooterTab({
 
 function OneOffOffersTab() {
   const [offers, setOffers] = useState<OneOffOffer[]>([]);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const visibleOffers = offers.filter((offer) => matchesOneOffOffer(offer, search, statusFilter));
   const [eventTypes, setEventTypes] = useState<AdminEventType[]>([]);
   const [creating, setCreating] = useState(false);
   const [eventTypeId, setEventTypeId] = useState("");
@@ -2142,7 +2220,24 @@ function OneOffOffersTab() {
             </div>
           </div>
       </Sheet>
-      {offers.map((offer) => (
+      {offers.length > 0 && (
+        <ListSearch
+          label="Search offers"
+          placeholder="Search by title, event type or recipient"
+          value={search}
+          onChange={setSearch}
+          filterCount={statusFilter ? 1 : 0}
+          onOpenFilters={() => setFiltersOpen(true)}
+        />
+      )}
+      <ListFilterSheet
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        onReset={() => setStatusFilter("")}
+        groups={[{ name: "offer-status", title: "Status", options: OFFER_STATUS_FILTERS, value: statusFilter, onChange: setStatusFilter }]}
+      />
+      {offers.length > 0 && visibleOffers.length === 0 && <NoListMatches />}
+      {visibleOffers.map((offer) => (
         <Card key={offer.id}>
           <CardContent className="flex flex-col gap-4 py-5 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -2189,6 +2284,10 @@ function PollsTab() {
   const today = localDateValue(new Date(), timezone);
   const nextWeek = localDateValue(new Date(Date.now() + 7 * 24 * 60 * 60_000), timezone);
   const [polls, setPolls] = useState<MeetingPoll[] | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const visiblePolls = polls?.filter((poll) => matchesMeetingPoll(poll, search, statusFilter)) ?? [];
   const [expandedPolls, setExpandedPolls] = useState<Set<string>>(new Set());
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
@@ -2501,7 +2600,24 @@ function PollsTab() {
           action={<Button size="sm" onClick={() => setCreating(true)}><Plus className="h-4 w-4" /> Create a poll</Button>}
         />
       )}
-      {polls?.map((poll) => (
+      {polls && polls.length > 0 && (
+        <ListSearch
+          label="Search meeting polls"
+          placeholder="Search by title or participant"
+          value={search}
+          onChange={setSearch}
+          filterCount={statusFilter ? 1 : 0}
+          onOpenFilters={() => setFiltersOpen(true)}
+        />
+      )}
+      <ListFilterSheet
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        onReset={() => setStatusFilter("")}
+        groups={[{ name: "poll-status", title: "Status", options: POLL_STATUS_FILTERS, value: statusFilter, onChange: setStatusFilter }]}
+      />
+      {polls && polls.length > 0 && visiblePolls.length === 0 && <NoListMatches />}
+      {visiblePolls.map((poll) => (
         <Card key={poll.id} className="rounded-xl">
           <CardHeader>
             <div className="flex items-start justify-between gap-4">
@@ -3029,6 +3145,8 @@ function SchedulesTab() {
   const [editing, setEditing] = useState<{ id: string | null; form: ScheduleInput } | null>(null);
   const [people, setPeople] = useState<DirectoryUser[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const visibleSchedules = schedules?.filter((schedule) => matchesSchedule(schedule, people, search)) ?? [];
 
   const reload = useCallback(() => {
     listSchedules()
@@ -3106,47 +3224,56 @@ function SchedulesTab() {
             action={<Button size="sm" onClick={() => setEditing({ id: null, form: DEFAULT_SCHEDULE })}><Plus className="h-4 w-4" /> Create a schedule</Button>}
           />
         ) : (
-          <ul className="flex flex-col gap-2">
-            {schedules.map((s) => (
-              <li
-                key={s.id}
-                className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block font-medium sm:inline">{s.name}</span>
-                  <span className="block text-xs text-muted-foreground sm:ml-2 sm:inline">
-                    {s.timezone} · {s.rules.length} rule{s.rules.length === 1 ? "" : "s"}
+          <>
+            <ListSearch
+              label="Search schedules"
+              placeholder="Search by name, timezone or owner"
+              value={search}
+              onChange={setSearch}
+            />
+            {visibleSchedules.length === 0 && <NoListMatches />}
+            <ul className="flex flex-col gap-2">
+              {visibleSchedules.map((s) => (
+                <li
+                  key={s.id}
+                  className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium sm:inline">{s.name}</span>
+                    <span className="block text-xs text-muted-foreground sm:ml-2 sm:inline">
+                      {s.timezone} · {s.rules.length} rule{s.rules.length === 1 ? "" : "s"}
+                    </span>
                   </span>
-                </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`Edit ${s.name}`}
-                  onClick={() =>
-                    setEditing({
-                      id: s.id,
-                      form: {
-                        name: s.name,
-                        timezone: s.timezone,
-                        rules: s.rules,
-                        overrides: s.overrides ?? [],
-                      },
-                    })
-                  }
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`Delete ${s.name}`}
-                  onClick={() => void remove(s.id)}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              </li>
-            ))}
-          </ul>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Edit ${s.name}`}
+                    onClick={() =>
+                      setEditing({
+                        id: s.id,
+                        form: {
+                          name: s.name,
+                          timezone: s.timezone,
+                          rules: s.rules,
+                          overrides: s.overrides ?? [],
+                        },
+                      })
+                    }
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Delete ${s.name}`}
+                    onClick={() => void remove(s.id)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </CardContent>
     </Card>
@@ -3408,7 +3535,7 @@ function ScheduleForm({
         ))}
       </div>
 
-      <div className="sticky bottom-0 -mx-5 -mb-5 mt-2 flex justify-end gap-2 border-t border-border bg-background px-5 py-4 sm:-mx-6 sm:px-6">
+      <div className="sticky -bottom-5 -mx-5 -mb-5 mt-2 flex justify-end gap-2 border-t border-border bg-background px-5 py-4 sm:-mx-6 sm:px-6">
         <Button type="button" variant="outline" onClick={onCancel}>
           Cancel
         </Button>
@@ -3467,6 +3594,10 @@ function RoutingTab({ users }: { users: DirectoryUser[] }) {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [routingBase, setRoutingBase] = useState(window.location.origin);
+  const [search, setSearch] = useState("");
+  const [teamFilter, setTeamFilter] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const visibleForms = forms?.filter((form) => matchesRoutingForm(form, teams, search, teamFilter)) ?? [];
 
   const reload = useCallback(() => {
     listRoutingForms()
@@ -3567,60 +3698,83 @@ function RoutingTab({ users }: { users: DirectoryUser[] }) {
             action={<Button size="sm" onClick={() => setEditing({ id: null, form: DEFAULT_ROUTING_FORM })}><Plus className="h-4 w-4" /> Create a routing form</Button>}
           />
         ) : (
-          <ul className="flex flex-col gap-2">
-            {forms.map((f) => (
-              <li
-                key={f.id}
-                className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm"
-              >
-                <span className="flex-1">
-                  <span className="font-medium">/{f.slug}</span>
-                  <span className="ml-2 text-xs text-muted-foreground">
-                    {f.fields.length} field{f.fields.length === 1 ? "" : "s"} · {f.rules.length} rule
-                    {f.rules.length === 1 ? "" : "s"}
+          <>
+            <ListSearch
+              label="Search routing forms"
+              placeholder="Search by title, link or team"
+              value={search}
+              onChange={setSearch}
+              filterCount={teamFilter ? 1 : 0}
+              onOpenFilters={teams.length > 0 ? () => setFiltersOpen(true) : undefined}
+            />
+            <ListFilterSheet
+              open={filtersOpen}
+              onClose={() => setFiltersOpen(false)}
+              onReset={() => setTeamFilter("")}
+              groups={[{
+                name: "routing-team",
+                title: "Team",
+                options: [{ value: "", label: "All teams" }, ...teams.map((team) => ({ value: team.id, label: team.name }))],
+                value: teamFilter,
+                onChange: setTeamFilter,
+              }]}
+            />
+            {visibleForms.length === 0 && <NoListMatches />}
+            <ul className="flex flex-col gap-2">
+              {visibleForms.map((f) => (
+                <li
+                  key={f.id}
+                  className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm"
+                >
+                  <span className="flex-1">
+                    <span className="font-medium">/{f.slug}</span>
+                    <span className="ml-2 text-xs text-muted-foreground">
+                      {f.fields.length} field{f.fields.length === 1 ? "" : "s"} · {f.rules.length} rule
+                      {f.rules.length === 1 ? "" : "s"}
+                    </span>
                   </span>
-                </span>
-                <Button variant="ghost" size="sm" onClick={() => copyLink(f.slug)}>
-                  <Copy className="mr-1 h-3.5 w-3.5" />
-                  <CopyFeedbackLabel copied={copied === f.slug} idle="Link" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`Edit ${f.slug}`}
-                  onClick={() =>
-                    setEditing({
-                      id: f.id,
-                      form: {
-                        slug: f.slug,
-                        teamId: f.teamId,
-                        title: f.title,
-                        description: f.description,
-                        theme: f.theme,
-                        fields: f.fields,
-                        rules: f.rules.map(({ priority, condition, targetEventTypeId, targetHostUserId }) => ({
-                          priority,
-                          condition,
-                          targetEventTypeId,
-                          targetHostUserId,
-                        })),
-                      },
-                    })
-                  }
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`Delete ${f.slug}`}
-                  onClick={() => void remove(f.id)}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              </li>
-            ))}
-          </ul>
+                  <Button variant="ghost" size="sm" onClick={() => copyLink(f.slug)}>
+                    <Copy className="mr-1 h-3.5 w-3.5" />
+                    <CopyFeedbackLabel copied={copied === f.slug} idle="Link" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Edit ${f.slug}`}
+                    onClick={() =>
+                      setEditing({
+                        id: f.id,
+                        form: {
+                          slug: f.slug,
+                          teamId: f.teamId,
+                          title: f.title,
+                          description: f.description,
+                          theme: f.theme,
+                          fields: f.fields,
+                          rules: f.rules.map(({ priority, condition, targetEventTypeId, targetHostUserId }) => ({
+                            priority,
+                            condition,
+                            targetEventTypeId,
+                            targetHostUserId,
+                          })),
+                        },
+                      })
+                    }
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Delete ${f.slug}`}
+                    onClick={() => void remove(f.id)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </CardContent>
     </Card>
@@ -3877,7 +4031,7 @@ function RoutingFormEditor({
         </Button>
       </div>
 
-      <div className="sticky bottom-0 -mx-5 -mb-5 mt-2 flex justify-end gap-2 border-t border-border bg-background px-5 py-4 sm:-mx-6 sm:px-6">
+      <div className="sticky -bottom-5 -mx-5 -mb-5 mt-2 flex justify-end gap-2 border-t border-border bg-background px-5 py-4 sm:-mx-6 sm:px-6">
         <Button type="button" variant="outline" onClick={onCancel}>
           Cancel
         </Button>
@@ -4086,6 +4240,11 @@ function UserManagementPanel() {
   useEffect(() => reload(), [reload]);
 
   const [inviting, setInviting] = useState(false);
+  const [search, setSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const visibleUsers = directory?.users.filter((user) => matchesManagedUser(user, search, roleFilter, statusFilter)) ?? [];
   const invite = async () => {
     setSaving(true);
     setError(null);
@@ -4202,8 +4361,29 @@ function UserManagementPanel() {
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {notice && <p className="text-sm text-primary">{notice}</p>}
 
-        <div className="divide-y divide-border rounded-xl border border-border/70">
-          {directory.users.map((user) => {
+        <ListSearch
+          label="Search users"
+          placeholder="Search by name or email"
+          value={search}
+          onChange={setSearch}
+          filterCount={(roleFilter ? 1 : 0) + (statusFilter ? 1 : 0)}
+          onOpenFilters={() => setFiltersOpen(true)}
+        />
+        <ListFilterSheet
+          open={filtersOpen}
+          onClose={() => setFiltersOpen(false)}
+          onReset={() => {
+            setRoleFilter("");
+            setStatusFilter("");
+          }}
+          groups={[
+            { name: "user-role", title: "Role", options: USER_ROLE_FILTERS, value: roleFilter, onChange: setRoleFilter },
+            { name: "user-status", title: "Status", options: USER_STATUS_FILTERS, value: statusFilter, onChange: setStatusFilter },
+          ]}
+        />
+        {visibleUsers.length === 0 && <NoListMatches />}
+        <div className="divide-y divide-border rounded-xl border border-border/70 empty:hidden">
+          {visibleUsers.map((user) => {
             const canEditOwner = directory.actor.role === "owner" || user.role !== "owner";
             return (
               <div key={user.id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
@@ -4284,6 +4464,8 @@ function UserManagementPanel() {
 
 function TeamTab({ users }: { users: DirectoryUser[] }) {
   const [teams, setTeams] = useState<Team[] | null>(null);
+  const [search, setSearch] = useState("");
+  const visibleTeams = teams?.filter((team) => matchesSearch([team.name, team.slug], search)) ?? [];
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -4378,9 +4560,13 @@ function TeamTab({ users }: { users: DirectoryUser[] }) {
             action={<Button size="sm" onClick={() => setCreating(true)}><Plus className="h-4 w-4" /> Create a team</Button>}
           />
         ) : (
-          teams.map((team) => (
-            <TeamMembers key={team.id} team={team} users={users} onMembershipChange={reload} />
-          ))
+          <>
+            <ListSearch label="Search teams" placeholder="Search by team name" value={search} onChange={setSearch} />
+            {visibleTeams.length === 0 && <NoListMatches />}
+            {visibleTeams.map((team) => (
+              <TeamMembers key={team.id} team={team} users={users} onMembershipChange={reload} />
+            ))}
+          </>
         )}
       </CardContent>
       </Card>

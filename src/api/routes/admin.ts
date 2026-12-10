@@ -172,6 +172,7 @@ export interface AdminDeps {
     userId: string;
     filter: "upcoming" | "past";
     status?: string;
+    search?: string;
     page: number;
     pageSize: number;
     now: Temporal.Instant;
@@ -270,6 +271,7 @@ export const organizerRescheduleBodySchema = z.object({
 const bookingListQuerySchema = z.object({
   filter: z.enum(["upcoming", "past"]).default("upcoming"),
   status: z.enum(["confirmed", "cancelled", "no_show"]).optional(),
+  search: z.string().trim().max(160).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   timezone: z.string().refine(isIanaZone, "must be an IANA timezone").default("UTC"),

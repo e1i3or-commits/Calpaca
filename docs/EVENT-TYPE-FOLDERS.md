@@ -160,6 +160,15 @@ as a JSON array of folder ids plus the literal string `"ungrouped"` for the
 Ungrouped section, following the existing `calpaca:sidebar-collapsed`
 convention. It is a UI preference, not server state.
 
+### Search and filters
+
+A search box above the list matches every word against the title, link slug,
+description and host names or emails. **Filters** opens a sheet to narrow by
+mode (solo, round robin, group) and by host. While any of these is set, folders
+with no matches are hidden and the rest show expanded, without changing the
+saved collapse state. Filtering is client-side and not saved. The matching
+logic is in `web/src/lib/event-type-filters.ts`.
+
 ### Zero folders is the default and stays comfortable
 
 When a workspace has no folders the list renders exactly as it does today: flat,
