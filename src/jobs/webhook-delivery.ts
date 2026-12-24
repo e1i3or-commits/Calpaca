@@ -129,7 +129,7 @@ export async function fanOutPollWebhooks(
 }
 
 export interface FanOutDeps {
-  readonly listActiveWebhooks: (workspaceId?: string) => Promise<WebhookRow[]>;
+  readonly listActiveWebhooks: (workspaceId: string) => Promise<WebhookRow[]>;
   readonly getInviteContext: typeof getInviteContext;
   readonly createWebhookDelivery: typeof createWebhookDelivery;
   readonly now: () => Temporal.Instant;
@@ -137,7 +137,7 @@ export interface FanOutDeps {
 }
 
 const defaultFanOutDeps: FanOutDeps = {
-  listActiveWebhooks: (workspaceId) => listActiveWebhooks(undefined, workspaceId),
+  listActiveWebhooks: (workspaceId) => listActiveWebhooks(workspaceId),
   getInviteContext: (bookingId) => getInviteContext(bookingId),
   createWebhookDelivery: (input) => createWebhookDelivery(input),
   now: () => Temporal.Now.instant(),

@@ -42,6 +42,8 @@ tracked with annotated Git tags named `v<version>`.
 - Only workspace owners and admins can add, pause or delete webhooks. Members
   can still list them.
 
+- Webhook subscriptions are matched by workspace for every kind of event.
+
 - Inviting an email address that already has an account outside the workspace
   is refused with an explanation. Inviting or reactivating a former member of
   the workspace works as before.

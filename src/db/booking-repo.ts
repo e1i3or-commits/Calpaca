@@ -315,12 +315,16 @@ export interface BookingRow {
 /** Loads a booking row for the booking endpoints (task 14): reschedule/cancel
  * authenticate against rescheduleToken/cancelToken here, and /bookings uses it
  * to render the confirmation response after confirmHold. */
-export async function getBookingById(id: string, executor: Db = getDb()): Promise<BookingRow | null> {
+export async function getBookingById(
+  id: string,
+  executor: Db = getDb(),
+): Promise<(BookingRow & { readonly workspaceId: string }) | null> {
   const [row] = await executor.select().from(bookings).where(eq(bookings.id, id));
   if (!row) return null;
 
   return {
     id: row.id,
+    workspaceId: row.workspaceId,
     eventTypeId: row.eventTypeId,
     startsAt: Temporal.Instant.fromEpochMilliseconds(row.startsAt.getTime()),
     endsAt: Temporal.Instant.fromEpochMilliseconds(row.endsAt.getTime()),
@@ -364,7 +368,7 @@ export interface InviteHost {
 export interface InviteContext {
   readonly meetingKind?: "kickoff" | "followup" | "checkin" | "one_off";
   readonly managementLinksEnabled?: boolean;
-  readonly workspaceId?: string;
+  readonly workspaceId: string;
   readonly booking: BookingRow;
   readonly eventTypeTitle: string;
   readonly eventTypeSlug: string;
@@ -423,7 +427,7 @@ export async function getInviteContext(
     .where(and(eq(bookingEvents.bookingId, bookingId), eq(bookingEvents.kind, "rescheduled")));
 
   return {
-    ...(booking.workspaceId ? { workspaceId: booking.workspaceId } : {}),
+    workspaceId: booking.workspaceId,
     booking,
     ...(kickoff ? {meetingKind:kickoff.meetingKind,managementLinksEnabled:kickoff.meetingKind!=="followup"} : {}),
     eventTypeTitle: eventType.title,

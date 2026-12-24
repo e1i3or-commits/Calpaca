@@ -34,14 +34,14 @@ function toRow(row: typeof webhooks.$inferSelect): WebhookRow {
   return { id: row.id, url: row.url, events: row.events, secret: row.secret, active: row.active };
 }
 
+/** The subscriptions one workspace's events go to. The workspace is required, so
+ * an event can only ever reach its own workspace. */
 export async function listActiveWebhooks(
+  workspaceId: string,
   executor: Db = getDb(),
-  workspaceId?: string,
 ): Promise<WebhookRow[]> {
   const rows = await executor.select().from(webhooks).where(
-    workspaceId
-      ? and(eq(webhooks.active, true), eq(webhooks.workspaceId, workspaceId))
-      : eq(webhooks.active, true),
+    and(eq(webhooks.active, true), eq(webhooks.workspaceId, workspaceId)),
   );
   return rows.map(toRow);
 }

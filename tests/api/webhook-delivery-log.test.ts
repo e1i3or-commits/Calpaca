@@ -46,6 +46,7 @@ function fanOutDeps(pending: { id: string; webhookId: string; event: string }[])
   return {
     listActiveWebhooks: async () => [subscribed, other],
     getInviteContext: async () => ({
+      workspaceId: "workspace-1",
       booking: {
         id: BOOKING_ID,
         eventTypeId: "event-type-1",
