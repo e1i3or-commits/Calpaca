@@ -17,6 +17,8 @@ export const ERROR_TEXT: Record<string, string> = {
   account_inactive: "This account is not active. Ask a workspace owner to re-enable it.",
   host_not_active_member: "A host you added is not an active member of this workspace. Choose someone else.",
   forward_target_not_active: "The person you forward to is not an active member of this workspace. Choose someone else.",
+  already_pending: "This email already has a pending invitation.",
+  last_owner: "Make someone else an owner first. A workspace needs at least one active owner.",
   account_in_other_workspace: "This email already has a Calpaca account outside this workspace, so it can't be added here. Invite a different email address.",
 };
 

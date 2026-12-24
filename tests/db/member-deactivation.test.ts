@@ -10,7 +10,7 @@ import { getAuth } from "../../src/auth/index";
 import { requireSession, type AuthEnv } from "../../src/auth/session";
 import { createApiToken } from "../../src/db/profile-repo";
 import { confirmHold, confirmReschedule, createHold } from "../../src/db/holds-repo";
-import { updateManagedUser } from "../../src/db/user-management-repo";
+import { createUserInvitation, updateManagedUser } from "../../src/db/user-management-repo";
 import { ensureWorkspaceForUser } from "../../src/db/workspace-repo";
 import * as schema from "../../src/db/schema";
 
@@ -177,6 +177,9 @@ describe.skipIf(!url || process.env.DATABASE_URL !== url)("deactivating a member
       };
       const waysBack = [
         () => setStatus(f, f.member, f.first, "active"),
+        () => createUserInvitation(
+          f.owner, "member@example.test", "member", new Date(Date.now() + 60_000), f.first, f.db,
+        ),
       ];
       for (const bringBack of waysBack) {
         const old = await leaveBehind();

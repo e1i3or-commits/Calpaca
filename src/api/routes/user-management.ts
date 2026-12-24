@@ -29,7 +29,8 @@ type InviteResult =
   | { invitation: ManagementDirectory["invitations"][number]; token: string; existingUser: boolean }
   | "forbidden"
   | "already_pending"
-  | "account_in_other_workspace";
+  | "account_in_other_workspace"
+  | "last_owner";
 
 export interface UserManagementDeps {
   readonly requireAuth: MiddlewareHandler<AuthEnv>;

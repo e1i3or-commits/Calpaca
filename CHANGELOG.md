@@ -58,6 +58,10 @@ tracked with annotated Git tags named `v<version>`.
   is refused with an explanation. Inviting or reactivating a former member of
   the workspace works as before.
 
+- Inviting someone who already belongs to the workspace follows the same rules
+  as changing their role: only an owner can change an owner, and one active
+  owner always remains. A refused invitation changes nothing.
+
 - In user management, **Deactivate** is tinted red and **Reactivate** in the primary color so
   the two read differently at a glance.
 
