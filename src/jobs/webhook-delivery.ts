@@ -5,6 +5,7 @@ import { getTimeSuggestionContext } from "../db/suggestion-repo";
 import { getMeetingPollWorkspaceId, getPollFinalizationContext } from "../db/poll-repo";
 import {
   createWebhookDelivery,
+  getEventWorkspaceId,
   getWebhook,
   listActiveWebhooks,
   recordWebhookDeliveryAttempt,
@@ -23,7 +24,8 @@ import { signWebhook } from "../core/webhook/signature";
 //   fan-out   loads the booking once, builds the canonical body per matching
 //             endpoint, enqueues one delivery job each — so a slow endpoint
 //             never delays another, and retries POST identical bytes.
-//   delivery  signs (fresh timestamp per attempt) and POSTs; any non-2xx or
+//   delivery  confirms the event and the endpoint share a workspace, signs
+//             (fresh timestamp per attempt) and POSTs; any non-2xx or
 //             network failure throws so pg-boss retries with backoff.
 
 export type BookingWebhookKind =
@@ -51,6 +53,9 @@ const EVENT_NAME: Record<BookingWebhookKind, WebhookEventKind> = {
 
 export interface DeliveryJob {
   webhookId: string;
+  /** The workspace the event belongs to. Jobs queued by earlier versions don't
+   * carry it. */
+  workspaceId?: string;
   deliveryId: string;
   event: WebhookEventKind;
   body: string;
@@ -72,6 +77,7 @@ export async function fanOutSuggestionWebhooks(
     await deps.createWebhookDelivery({ id: deliveryId, webhookId: hook.id, event });
     return {
       webhookId: hook.id,
+      workspaceId: ctx.workspaceId,
       deliveryId,
       event,
       body: buildSuggestionWebhookBody({
@@ -109,6 +115,7 @@ export async function fanOutPollWebhooks(
     await deps.createWebhookDelivery({ id: deliveryId, webhookId: hook.id, event });
     return {
       webhookId: hook.id,
+      workspaceId,
       deliveryId,
       event,
       body: buildPollFinalizedWebhookBody({
@@ -129,7 +136,7 @@ export async function fanOutPollWebhooks(
 }
 
 export interface FanOutDeps {
-  readonly listActiveWebhooks: (workspaceId?: string) => Promise<WebhookRow[]>;
+  readonly listActiveWebhooks: (workspaceId: string) => Promise<WebhookRow[]>;
   readonly getInviteContext: typeof getInviteContext;
   readonly createWebhookDelivery: typeof createWebhookDelivery;
   readonly now: () => Temporal.Instant;
@@ -137,7 +144,7 @@ export interface FanOutDeps {
 }
 
 const defaultFanOutDeps: FanOutDeps = {
-  listActiveWebhooks: (workspaceId) => listActiveWebhooks(undefined, workspaceId),
+  listActiveWebhooks: (workspaceId) => listActiveWebhooks(workspaceId),
   getInviteContext: (bookingId) => getInviteContext(bookingId),
   createWebhookDelivery: (input) => createWebhookDelivery(input),
   now: () => Temporal.Now.instant(),
@@ -168,6 +175,7 @@ export async function fanOutBookingWebhooks(
     await deps.createWebhookDelivery({ id: deliveryId, webhookId: hook.id, event });
     return {
       webhookId: hook.id,
+      workspaceId: ctx.workspaceId,
       deliveryId,
       event,
       body: buildWebhookBody({
@@ -206,6 +214,7 @@ const DELIVERY_TIMEOUT_MS = 10_000;
 
 export interface DeliveryDeps {
   readonly getWebhook: typeof getWebhook;
+  readonly getEventWorkspaceId: typeof getEventWorkspaceId;
   readonly recordAttempt: typeof recordWebhookDeliveryAttempt;
   readonly fetch: (
     input: string | URL | Request,
@@ -214,8 +223,9 @@ export interface DeliveryDeps {
   readonly nowMs: () => number;
 }
 
-const defaultDeliveryDeps: DeliveryDeps = {
+export const defaultDeliveryDeps: DeliveryDeps = {
   getWebhook: (id) => getWebhook(id),
+  getEventWorkspaceId: (body) => getEventWorkspaceId(body),
   recordAttempt: (id, outcome) => recordWebhookDeliveryAttempt(id, outcome),
   fetch: (input, init) => fetch(input, init),
   nowMs: () => Date.now(),
@@ -231,6 +241,19 @@ export async function deliverWebhook(
 
   const exhausted = attempt.retryCount >= attempt.retryLimit;
   try {
+    // An event is only sent to its own workspace. Trying again can't change the
+    // answer, so a refusal is recorded as final and doesn't throw. A lookup that
+    // fails is retried like any other failure.
+    const workspaceId = job.workspaceId ?? await deps.getEventWorkspaceId(job.body);
+    if (workspaceId !== hook.workspaceId) {
+      const error = workspaceId
+        ? "Not sent: the event belongs to a different workspace"
+        : "Not sent: the event's workspace could not be confirmed";
+      await deps.recordAttempt(job.deliveryId, { delivered: false, exhausted: true, error });
+      console.error(`[jobs] webhook ${hook.id} delivery ${job.deliveryId}: ${error}`);
+      return;
+    }
+
     const signature = signWebhook(hook.secret, Math.floor(deps.nowMs() / 1000), job.body);
     const res = await deps.fetch(hook.url, {
       method: "POST",

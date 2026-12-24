@@ -25,6 +25,52 @@ tracked with annotated Git tags named `v<version>`.
   invite people. A workspace member could previously change roles, including
   making themselves an admin, through the API.
 
+- Hosts of an event type, and the teammate a schedule forwards to, must be
+  active members of the workspace. This is checked when they are added and
+  again before a time is offered, held, booked or written to a calendar. An
+  event type that already lists someone since deactivated stays editable and
+  marks them as not active. A group link that requires them shows no times
+  until they are removed or reactivated. Meetings already booked with them can
+  be cancelled but not moved, and their calendar is no longer updated: the
+  invitee gets the change by email.
+
+- Deactivating someone now ends their access to the workspace. They are
+  refused with a clear message, their sessions end, and their API tokens are
+  deleted, so they need new tokens if they are reactivated. Someone who also
+  belongs to an older workspace keeps the sessions and tokens that open it.
+  Reactivating someone also starts them afresh: anything left from before is
+  removed, and they sign in again. A booking or token being created, or
+  a meeting being moved in Google Calendar, at the same moment as a deactivation
+  is either finished first or refused. A token is created only if it opens the
+  workspace it was asked for in.
+
+- Only workspace owners and admins can add, pause or delete webhooks. Members
+  can still list them.
+
+- Webhook subscriptions are matched by workspace for every kind of event. This is
+  confirmed again just before sending. A delivery whose workspace doesn't match,
+  or can't be confirmed, is marked as failed with the reason and not retried. A
+  delivery that has succeeded stays marked as delivered.
+
+- A meeting moved in Google Calendar moves in Calpaca only while its organizer
+  is an active member of the workspace. Onboarding meeting notes are looked up
+  with the organizer's calendar under the same rule.
+
+- Teams are managed only from the workspace they belong to, and only active
+  members of that workspace can be added to them.
+
+- A playbook that needs a host who is no longer active can't be added to client
+  work until its hosts are changed or the person is reactivated. Optional hosts
+  who are not active are left out of the copy.
+
+- Inviting an email address that already has an account outside the workspace
+  is refused with an explanation. Inviting or reactivating a former member of
+  the workspace works as before.
+
+- Inviting someone who already belongs to the workspace follows the same rules
+  as changing their role: only an owner can change an owner, and one active
+  owner always remains. A refused invitation changes nothing.
+
 - In user management, **Deactivate** is tinted red and **Reactivate** in the primary color so
   the two read differently at a glance.
 

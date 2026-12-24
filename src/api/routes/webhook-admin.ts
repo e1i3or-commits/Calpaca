@@ -55,6 +55,10 @@ function redact(row: WebhookRow): Omit<WebhookRow, "secret"> {
   return { id: row.id, url: row.url, events: row.events, active: row.active };
 }
 
+function canManage(role: string | undefined) {
+  return role === "owner" || role === "admin";
+}
+
 export function createWebhookAdminRoutes(deps: WebhookAdminDeps = defaultDeps): Hono<AuthEnv> {
   const router = new Hono<AuthEnv>();
 
@@ -67,6 +71,7 @@ export function createWebhookAdminRoutes(deps: WebhookAdminDeps = defaultDeps): 
   });
 
   router.post("/api/me/webhooks", async (c) => {
+    if (!canManage(c.get("user").workspaceRole)) return c.json({ error: "forbidden" }, 403);
     const body = await c.req.json().catch(() => null);
     const parsed = createBodySchema.safeParse(body);
     if (!parsed.success) return c.json({ error: "invalid_body", issues: parsed.error.issues }, 400);
@@ -87,6 +92,7 @@ export function createWebhookAdminRoutes(deps: WebhookAdminDeps = defaultDeps): 
   });
 
   router.patch("/api/me/webhooks/:id", async (c) => {
+    if (!canManage(c.get("user").workspaceRole)) return c.json({ error: "forbidden" }, 403);
     const body = await c.req.json().catch(() => null);
     const parsed = patchBodySchema.safeParse(body);
     if (!parsed.success) return c.json({ error: "invalid_body", issues: parsed.error.issues }, 400);
@@ -101,6 +107,7 @@ export function createWebhookAdminRoutes(deps: WebhookAdminDeps = defaultDeps): 
   });
 
   router.delete("/api/me/webhooks/:id", async (c) => {
+    if (!canManage(c.get("user").workspaceRole)) return c.json({ error: "forbidden" }, 403);
     const deleted = await deps.deleteWebhook(
       c.req.param("id"),
       c.get("user").workspaceId,

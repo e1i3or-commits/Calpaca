@@ -26,7 +26,7 @@ const record = {
 function deps(overrides: Partial<ProfileDeps> = {}): ProfileDeps {
   return {
     requireAuth: async (c, next) => {
-      c.set("user", { id: USER_ID, name: "Kai", email: "kai@example.test" });
+      c.set("user", { id: USER_ID, name: "Kai", email: "kai@example.test", workspaceId: "ws-1" });
       await next();
     },
     getProfile: async () => profile,
@@ -67,6 +67,21 @@ describe("profile routes", () => {
       image: "javascript:alert(1)",
     });
     expect(response.status).toBe(400);
+  });
+
+  test("creates no token for someone who has just been deactivated", async () => {
+    const router = createProfileRoutes(deps({
+      createApiToken: async (_userId, workspaceId) => {
+        expect(workspaceId).toBe("ws-1");
+        return "inactive";
+      },
+    }));
+    const response = await router.request("/api/me/api-tokens", {
+      method: "POST",
+      body: JSON.stringify({ name: "n8n", expiresAt: null }),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "account_inactive" });
   });
 
   test("shows a new token once and lists only its prefix", async () => {

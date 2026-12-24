@@ -66,13 +66,14 @@ function makeDeps(overrides: Partial<AdminDeps> = {}): AdminDeps {
     deleteSchedule: async (id) => (id === SCHED_ID ? "deleted" : "not_found"),
     listTeamsForUser: async () => [team],
     createTeam: async (input) => (input.slug === "sales" ? "slug_taken" : { ...team, ...input }),
+    isWorkspaceTeam: async () => true,
     isTeamMember: async (teamId) => teamId === TEAM_ID,
     isTeamAdmin: async (teamId) => teamId === TEAM_ID,
     isAppAdmin: async () => false,
     listTeamMembers: async () => [
       { userId: U1, name: "Host", email: "host@example.test", isAdmin: true },
     ],
-    addTeamMember: async () => undefined,
+    addTeamMember: async () => "added",
     removeTeamMember: async (_teamId, userId) => userId === U1 ? "removed" : "not_found",
     updateTeamMemberAdmin: async (_teamId, userId) => userId === U1 ? "updated" : "not_found",
     listEventTypesForUser: async () => [eventType],
@@ -335,6 +336,55 @@ describe("admin routes", () => {
     expect(omitted.status).toBe(201);
     expect((captured as { guestsEnabled?: boolean }).guestsEnabled).toBe(false);
     expect(((await omitted.json()) as { guestsEnabled?: boolean }).guestsEnabled).toBe(false);
+  });
+
+  test("hosts and forward targets outside the active membership are a 400", async () => {
+    const seen: (string | undefined)[] = [];
+    const router = createAdminRoutes(makeDeps({
+      requireAuth: async (c, next) => {
+        c.set("user", { id: U1, email: "a@example.com", name: "A", workspaceId: OTHER_TEAM });
+        await next();
+      },
+      createEventType: async (_owner, _input, workspaceId) => {
+        seen.push(workspaceId);
+        return "host_not_active_member";
+      },
+      updateEventType: async (_id, _user, _input, workspaceId) => {
+        seen.push(workspaceId);
+        return "host_not_active_member";
+      },
+      createSchedule: async (_input, workspaceId) => {
+        seen.push(workspaceId);
+        return "forward_target_not_active";
+      },
+      updateSchedule: async (_id, _user, _patch, workspaceId) => {
+        seen.push(workspaceId);
+        return "forward_target_not_active";
+      },
+    }));
+    const eventTypeBody = { ...validEventTypeBody, slug: "new-call" };
+    const scheduleBody = {
+      name: "Away",
+      timezone: "UTC",
+      rules: [],
+      overrides: [{
+        startDate: "2026-08-01",
+        endDate: "2026-08-02",
+        kind: "unavailable",
+        forwardToUserId: U2,
+      }],
+    };
+    for (const [path, body, method, error] of [
+      ["/api/me/event-types", eventTypeBody, "POST", "host_not_active_member"],
+      [`/api/me/event-types/${ET_ID}`, eventTypeBody, "PUT", "host_not_active_member"],
+      ["/api/me/schedules", scheduleBody, "POST", "forward_target_not_active"],
+      [`/api/me/schedules/${SCHED_ID}`, scheduleBody, "PUT", "forward_target_not_active"],
+    ] as const) {
+      const response = await post(router, path, body, method);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error });
+    }
+    expect(seen).toEqual([OTHER_TEAM, OTHER_TEAM, OTHER_TEAM, OTHER_TEAM]);
   });
 
   test("event type update 404s outside scope; delete maps in_use to 409", async () => {

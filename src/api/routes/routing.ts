@@ -15,7 +15,7 @@ import {
   type RoutingFormInput,
   type RoutingFormRecord,
 } from "../../db/routing-repo";
-import { isTeamMember } from "../../db/admin-repo";
+import { isTeamMember, isWorkspaceTeam } from "../../db/admin-repo";
 import { publicWorkspaceId } from "../public-workspace";
 
 /** Routing forms: a public form whose answers pick the event type (and
@@ -42,7 +42,8 @@ export interface RoutingDeps {
     workspaceId?: string,
   ) => Promise<RoutingFormRecord | null | "slug_taken">;
   readonly deleteRoutingForm: (id: string, userId: string, workspaceId?: string) => Promise<"deleted" | "not_found">;
-  readonly isTeamMember: (teamId: string, userId: string) => Promise<boolean>;
+  /** Only for a team of the given workspace. */
+  readonly isTeamMember: (teamId: string, userId: string, workspaceId?: string) => Promise<boolean>;
 }
 
 const defaultDeps: RoutingDeps = {
@@ -59,7 +60,8 @@ const defaultDeps: RoutingDeps = {
     updateRoutingForm(id, userId, input, undefined, workspaceId),
   deleteRoutingForm: (id, userId, workspaceId) =>
     deleteRoutingForm(id, userId, undefined, workspaceId),
-  isTeamMember: (teamId, userId) => isTeamMember(teamId, userId),
+  isTeamMember: async (teamId, userId, workspaceId) =>
+    await isWorkspaceTeam(teamId, workspaceId) && isTeamMember(teamId, userId),
 };
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -195,7 +197,7 @@ export function createRoutingRoutes(deps: RoutingDeps = defaultDeps): Hono<AuthE
     const parsed = formBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "invalid_body", issues: parsed.error.issues }, 400);
     const user = c.get("user");
-    if (parsed.data.teamId && !(await deps.isTeamMember(parsed.data.teamId, user.id))) {
+    if (parsed.data.teamId && !(await deps.isTeamMember(parsed.data.teamId, user.id, user.workspaceId))) {
       return c.json({ error: "team_not_found" }, 404);
     }
     const result = await deps.createRoutingForm(user.id, parsed.data, user.workspaceId);
@@ -207,7 +209,7 @@ export function createRoutingRoutes(deps: RoutingDeps = defaultDeps): Hono<AuthE
     const parsed = formBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "invalid_body", issues: parsed.error.issues }, 400);
     const user = c.get("user");
-    if (parsed.data.teamId && !(await deps.isTeamMember(parsed.data.teamId, user.id))) {
+    if (parsed.data.teamId && !(await deps.isTeamMember(parsed.data.teamId, user.id, user.workspaceId))) {
       return c.json({ error: "team_not_found" }, 404);
     }
     const result = await deps.updateRoutingForm(

@@ -2,6 +2,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { getAuth } from "../../auth/index";
 import { requireSession, type AuthEnv } from "../../auth/session";
+import { activeMemberIds } from "../../db/active-members";
 import { listEndedFollowupsPage } from "../../db/onboarding-meetings-repo";
 import { getWritableConnectionForUser } from "../../db/sync-repo";
 import { findGeminiNotes, MeetingNotesLookupError } from "../../sync/meeting-notes-google";
@@ -12,17 +13,21 @@ export interface OnboardingMeetingsDeps {
   queue?: typeof queueDefaults;
   requireAuth: MiddlewareHandler<AuthEnv>;
   list: typeof listEndedFollowupsPage;
-  accessToken: (userId: string) => Promise<string | null>;
+  accessToken: (userId: string, workspaceId: string) => Promise<string | null>;
   notes: typeof findGeminiNotes;
   now: () => Date;
 }
+/** Calendar access for a meeting's organizer, while they are an active member of
+ * the workspace the meeting belongs to. */
+export async function organizerAccessToken(userId: string, workspaceId: string): Promise<string | null> {
+  if (!(await activeMemberIds({ workspaceId }, [userId])).has(userId)) return null;
+  if (!await getWritableConnectionForUser(userId)) return null;
+  const token = await getAuth().api.getAccessToken({ body: { providerId: "google", userId } }).catch(() => null);
+  return token?.accessToken ?? null;
+}
 const defaults: OnboardingMeetingsDeps = {
   requireAuth: requireSession, list: listEndedFollowupsPage, notes: findGeminiNotes, now: () => new Date(),
-  accessToken: async (userId) => {
-    if (!await getWritableConnectionForUser(userId)) return null;
-    const token = await getAuth().api.getAccessToken({ body: { providerId: "google", userId } }).catch(() => null);
-    return token?.accessToken ?? null;
-  },
+  accessToken: organizerAccessToken,
 };
 
 /** Ended onboarding follow-ups and their Gemini notes, for the meeting-notes
@@ -54,7 +59,7 @@ export function createOnboardingMeetingRoutes(deps: OnboardingMeetingsDeps = def
     let notes=null,issue:string|null=null;
     if(!m.calendar)issue="calendar_delivery_pending";
     else {
-      const token=await deps.accessToken(m.calendar.organizerUserId).catch(()=>null);
+      const token=await deps.accessToken(m.calendar.organizerUserId,ws).catch(()=>null);
       if(!token)issue="organizer_calendar_unavailable";
       else try{notes=await deps.notes(m.calendar.calendarId,m.calendar.eventId,token);}
       catch(error){issue=error instanceof MeetingNotesLookupError?error.code:"notes_lookup_failed";}
@@ -94,7 +99,7 @@ export function createOnboardingMeetingRoutes(deps: OnboardingMeetingsDeps = def
     const tokens = new Map<string, string | null>();
     const results = [];
     for (const m of page.meetings) {
-      if (!tokens.has(m.calendar.organizerUserId)) tokens.set(m.calendar.organizerUserId, await deps.accessToken(m.calendar.organizerUserId).catch(() => null));
+      if (!tokens.has(m.calendar.organizerUserId)) tokens.set(m.calendar.organizerUserId, await deps.accessToken(m.calendar.organizerUserId, user.workspaceId).catch(() => null));
       const token = tokens.get(m.calendar.organizerUserId);
       const base = { bookingId: m.bookingId, sourceKey: `calpaca:booking:${m.bookingId}`, sourceProjectKey: m.sourceProjectKey, sourceWorkspaceId: m.sourceWorkspaceId, startsAt: m.startsAt, endsAt: m.endsAt };
       if (!token) { results.push({ ...base, notes: null, issue: "organizer_calendar_unavailable" }); continue; }

@@ -12,6 +12,7 @@ export function PeoplePicker({
   max,
   fullHint,
   hideSelected = false,
+  inactive = [],
 }: {
   users: DirectoryUser[];
   selected: string[];
@@ -21,6 +22,9 @@ export function PeoplePicker({
   fullHint?: string;
   /** For callers that render the selection themselves (e.g. a member list). */
   hideSelected?: boolean;
+  /** Selected people who are no longer in the directory: shown by name so they
+   * can be removed, never offered as candidates. */
+  inactive?: { id: string; name: string }[];
 }) {
   const [query, setQuery] = useState("");
 
@@ -41,13 +45,14 @@ export function PeoplePicker({
       {!hideSelected && selected.length > 0 && (
         <ul className="flex flex-wrap gap-1.5">
           {selected.map((id) => {
-            const user = byId.get(id);
+            const former = byId.has(id) ? undefined : inactive.find((user) => user.id === id);
+            const user = byId.get(id) ?? former;
             return (
               <li
                 key={id}
                 className="flex items-center gap-1 rounded-full border border-border bg-muted px-2.5 py-0.5 text-xs"
               >
-                {user?.name ?? id}
+                {user?.name ?? id}{former && " (not active)"}
                 <button
                   type="button"
                   aria-label={`Remove ${user?.name ?? id}`}

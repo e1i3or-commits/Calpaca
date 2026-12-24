@@ -63,7 +63,12 @@ export interface AvailabilityDeps {
   /** optional so injected test fixtures predating the booking-page profile
    * stay valid; when absent the meta response simply omits `profile` */
   readonly getEventTypeProfile?: (eventTypeId: string) => Promise<EventTypeProfile>;
-  readonly getSchedulesForUsers: (userIds: readonly string[]) => Promise<HostSchedule[]>;
+  /** Only active members of the event type's workspace come back, so nobody
+   * else can be offered or booked. */
+  readonly getSchedulesForUsers: (
+    userIds: readonly string[],
+    eventTypeId?: string,
+  ) => Promise<HostSchedule[]>;
   readonly getBusyForUsers: (userIds: readonly string[], window: Interval) => Promise<HostBusy[]>;
   readonly getAvailabilityEvidenceForUsers?: (
     userIds: readonly string[],
@@ -100,7 +105,8 @@ export const defaultAvailabilityDeps: AvailabilityDeps = {
   resolveWorkspaceId: publicWorkspaceId,
   getEventTypeHosts: (eventTypeId) => dbGetEventTypeHosts(eventTypeId),
   getEventTypeProfile: (eventTypeId) => dbGetEventTypeProfile(eventTypeId),
-  getSchedulesForUsers: (userIds) => dbGetSchedulesForUsers(userIds),
+  getSchedulesForUsers: (userIds, eventTypeId) =>
+    dbGetSchedulesForUsers(userIds, undefined, eventTypeId),
   getBusyForUsers: (userIds, window) => dbGetBusyForUsers(userIds, window),
   getAvailabilityEvidenceForUsers: (userIds) =>
     dbGetAvailabilityEvidenceForUsers(userIds),
@@ -475,7 +481,7 @@ export function createAvailabilityRoutes(deps: AvailabilityDeps = defaultAvailab
       : allHosts;
 
     const userIds = selectedHosts.map((h) => h.userId);
-    const scheduleRows = await deps.getSchedulesForUsers(userIds);
+    const scheduleRows = await deps.getSchedulesForUsers(userIds, eventType.id);
     const capacity = eventType.capacity ?? 1;
     const busyRows = capacity > 1 && deps.getCapacityAwareBusyForUsers
       ? await deps.getCapacityAwareBusyForUsers(

@@ -60,6 +60,16 @@ test("historical recovery uses bounded frozen windows and returns cursors even o
  ]) expect((await app.request(bad)).status).toBe(400);
 });
 
+test("the organizer's calendar is asked for in the workspace the meeting belongs to",async()=>{
+ const d=deps();const asked:string[][]=[];
+ d.list=async()=>({meetings:[meeting(3)],nextCursor:null});
+ d.accessToken=async(...args)=>{asked.push(args);return "synthetic";};
+ d.queue={...d.queue!,claim:async()=>({bookingId:id(3),leaseToken:id(4),attempts:1}),read:async()=>meeting(3)};
+ const app=createOnboardingMeetingRoutes(d);
+ expect((await app.request(path())).status).toBe(200);
+ expect((await app.request("/api/automation/onboarding-meetings/claim",{method:"POST",body:JSON.stringify({since:"2026-09-29T00:00:00Z"})})).status).toBe(200);
+ expect(asked).toEqual([[id(7),id(2)],[id(7),id(2)]]);
+});
 test("one organizer token failure is cached per page and cannot hide another organizer's meeting",async()=>{
  const d=deps();let attempts=0;
  d.list=async()=>({meetings:[meeting(3),meeting(4),meeting(5,id(9))],nextCursor:null});

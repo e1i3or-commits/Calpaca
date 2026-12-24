@@ -2,6 +2,7 @@ import { withinBookingWindow } from "../core/availability/booking-window";
 import { and, count, eq, gt, inArray, lte, ne, or, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Temporal } from "@js-temporal/polyfill";
+import { activeMemberIds, lockActiveMemberIds } from "./active-members";
 import { getDb } from "./client";
 import { bookings, eventTypes, holds, oneOffOffers, proposals } from "./schema";
 import * as schema from "./schema";
@@ -111,6 +112,8 @@ export async function createHold(
         .where(eq(eventTypes.id, eventTypeId))
         .for("update");
       if (!eventType) return null;
+      const active = await activeMemberIds({ eventTypeId }, hostUserIds, tx);
+      if (hostUserIds.some((id) => !active.has(id))) return null;
       for (const hostUserId of hostUserIds) {
         const [conflictingHold] = await tx.select({ id: holds.id }).from(holds).where(and(
           eq(holds.hostUserId, hostUserId),
@@ -336,6 +339,13 @@ export async function confirmHold(
       if(assignment)return err({kind:"kickoff_roster_mismatch"});
       hostUserIds=kickoff.hostUserIds;
     }
+    // A host can be deactivated between the hold and the booking. Round robin
+    // goes on with whoever is left; a meeting that needs this host does not.
+    const active = await lockActiveMemberIds({ workspaceId: eventType.workspaceId }, hostUserIds, tx);
+    if (assignment) hostUserIds = hostUserIds.filter((id) => active.has(id));
+    if (hostUserIds.length === 0 || hostUserIds.some((id) => !active.has(id))) {
+      return err({ kind: "not_active" });
+    }
     let holdIdsToConfirm = [...holdIds];
     let assignmentExplanation: AssignmentExplanation | undefined;
 
@@ -495,6 +505,12 @@ export async function confirmReschedule(
 
     const kickoff=await guardKickoffBooking(first.eventTypeId,rows.map(row=>row.hostUserId),{start:startsAt,end:endsAt},tx,bookingId);
     if(kickoff.kind==="blocked")return err({kind:kickoff.error});
+    const active = await lockActiveMemberIds(
+      { eventTypeId: first.eventTypeId },
+      rows.map((row) => row.hostUserId),
+      tx,
+    );
+    if (rows.some((row) => !active.has(row.hostUserId))) return err({ kind: "not_active" });
     const rescheduled = await appendEvent(
       bookingId,
       "rescheduled",

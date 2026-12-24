@@ -261,8 +261,11 @@ function ConversationList({
       await attachConversationPlaybook(engagement.id, id);
       setShowTemplates(false);
       await load();
-    } catch {
-      setError("That playbook could not be added. It may already belong to other client work.");
+    } catch (cause) {
+      setShowTemplates(false);
+      setError(cause instanceof ApiError && cause.code === "required_host_not_active"
+        ? "This playbook needs a host who is no longer active in this workspace. Edit its hosts or reactivate them, then add it again."
+        : "That playbook could not be added. It may already belong to other client work.");
     }
   }
   return (

@@ -16,6 +16,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("custom one-off confirmation",()
    const key=crypto.randomUUID();
    const [workspace]=await db.insert(schema.workspaces).values({name:"Gmail test",slug:key}).returning();
    const [host]=await db.insert(schema.users).values({name:"Host",email:`${key}@example.test`}).returning();
+   await db.insert(schema.workspaceMembers).values({workspaceId:workspace!.id,userId:host!.id});
    const event=await createEventType(host!.id,{title:"Regular",slug:key,durationMinutes:30,mode:"solo",bufferBeforeMin:0,bufferAfterMin:0,minimumNoticeMin:0,rollingWindowDays:90,scheduleId:null,teamId:null,hosts:[{userId:host!.id,role:"member",weight:100}]},db,workspace!.id);
    if(typeof event==="string")throw Error(event);
    const start=Temporal.Instant.fromEpochMilliseconds(Date.now()).add({hours:24});

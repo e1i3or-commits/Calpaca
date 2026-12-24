@@ -146,6 +146,12 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("round-robin assignment persiste
         })
         .returning();
       if (!eventType) throw new Error("failed to create event type");
+      await db.insert(schema.workspaceMembers).values(
+        [owner, hostA, hostB, hostC].map((user) => ({
+          workspaceId: eventType.workspaceId,
+          userId: user.id,
+        })),
+      );
 
       const held = await createHold(
         eventType.id,

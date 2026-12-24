@@ -24,6 +24,7 @@ export const requireSession: MiddlewareHandler<AuthEnv> = async (c, next) => {
     const user = await authenticateApiToken(authorization.slice(7));
     if (!user) return c.json({ error: "unauthorized" }, 401);
     const workspace = await ensureWorkspaceForUser(user.id);
+    if (workspace === "inactive") return c.json({ error: "account_inactive" }, 403);
     c.set("user", {
       ...user,
       workspaceId: workspace.workspaceId,
@@ -47,6 +48,7 @@ export const requireSession: MiddlewareHandler<AuthEnv> = async (c, next) => {
     return c.json({ error: "account_inactive" }, 403);
   }
   const workspace = await ensureWorkspaceForUser(session.user.id);
+  if (workspace === "inactive") return c.json({ error: "account_inactive" }, 403);
   c.set("user", {
     id: session.user.id,
     email: session.user.email,

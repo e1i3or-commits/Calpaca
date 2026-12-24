@@ -46,6 +46,7 @@ function fanOutDeps(pending: { id: string; webhookId: string; event: string }[])
   return {
     listActiveWebhooks: async () => [subscribed, other],
     getInviteContext: async () => ({
+      workspaceId: "workspace-1",
       booking: {
         id: BOOKING_ID,
         eventTypeId: "event-type-1",
@@ -75,6 +76,7 @@ function fanOutDeps(pending: { id: string; webhookId: string; event: string }[])
 function deliveryJob(): DeliveryJob {
   return {
     webhookId: subscribed.id,
+    workspaceId: "workspace-1",
     deliveryId: "44444444-4444-4444-8444-444444444444",
     event: "booking.invite_delivered",
     body: "{}",
@@ -117,7 +119,8 @@ describe("webhook delivery log", () => {
   test("successful delivery records delivered with one attempt", async () => {
     const outcomes: unknown[] = [];
     const deps: DeliveryDeps = {
-      getWebhook: async () => subscribed,
+      getWebhook: async () => ({ ...subscribed, workspaceId: "workspace-1" }),
+      getEventWorkspaceId: async () => { throw new Error("the job names its workspace"); },
       recordAttempt: async (_id, outcome) => {
         outcomes.push(outcome);
       },
@@ -135,7 +138,8 @@ describe("webhook delivery log", () => {
   test("non-2xx records status and remains pending before retries exhaust", async () => {
     const outcomes: unknown[] = [];
     const deps: DeliveryDeps = {
-      getWebhook: async () => subscribed,
+      getWebhook: async () => ({ ...subscribed, workspaceId: "workspace-1" }),
+      getEventWorkspaceId: async () => { throw new Error("the job names its workspace"); },
       recordAttempt: async (_id, outcome) => {
         outcomes.push(outcome);
       },
@@ -153,6 +157,29 @@ describe("webhook delivery log", () => {
         httpStatus: 503,
         error: "HTTP 503",
       },
+    ]);
+  });
+
+  test("a workspace lookup that fails is recorded and retried", async () => {
+    const outcomes: unknown[] = [];
+    const deps: DeliveryDeps = {
+      getWebhook: async () => ({ ...subscribed, workspaceId: "workspace-1" }),
+      getEventWorkspaceId: async () => { throw new Error("lookup failed"); },
+      recordAttempt: async (_id, outcome) => {
+        outcomes.push(outcome);
+      },
+      fetch: async () => { throw new Error("nothing should be sent"); },
+      nowMs: () => 1_800_000_000_000,
+    };
+    const older = { ...deliveryJob(), workspaceId: undefined };
+
+    for (const retryCount of [0, 8]) {
+      await expect(deliverWebhook(older, { retryCount, retryLimit: 8 }, deps))
+        .rejects.toThrow("lookup failed");
+    }
+    expect(outcomes).toEqual([
+      { delivered: false, exhausted: false, error: "lookup failed" },
+      { delivered: false, exhausted: true, error: "lookup failed" },
     ]);
   });
 

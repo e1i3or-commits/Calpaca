@@ -4,6 +4,7 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "../src/db/client";
 import { eventTypeHosts, eventTypes, schedules, users } from "../src/db/schema";
+import { ensureWorkspaceForUser } from "../src/db/workspace-repo";
 
 const SLUG = "intro-call";
 const db = getDb();
@@ -12,6 +13,12 @@ const email = process.env.SEED_EMAIL ?? "host@example.com";
 const [user] = await db.select().from(users).where(eq(users.email, email));
 if (!user) {
   console.error(`no user with email ${email} — sign in first (SEED_EMAIL overrides)`);
+  process.exit(1);
+}
+
+// Only an active workspace member can be booked; sign-in would do this too.
+if (await ensureWorkspaceForUser(user.id) === "inactive") {
+  console.error(`${email} has been deactivated, so nobody could book them. Reactivate them first.`);
   process.exit(1);
 }
 

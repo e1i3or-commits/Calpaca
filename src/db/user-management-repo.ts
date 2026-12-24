@@ -1,12 +1,16 @@
 import { and, asc, eq, ne, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { lockUser } from "./active-members";
 import { getDb } from "./client";
 import * as schema from "./schema";
+import { findActiveWorkspace } from "./workspace-repo";
 import {
+  apiTokens,
   sessions,
   userInvitations,
   users,
   workspaceMembers,
+  workspaces,
 } from "./schema";
 
 type Db = NodePgDatabase<typeof schema>;
@@ -159,36 +163,21 @@ export async function createUserInvitation(
   expiresAt: Date,
   workspaceId?: string,
   executor: Db = getDb(),
-): Promise<{ invitation: UserInvitation; token: string; existingUser: boolean } | "forbidden" | "already_pending"> {
+): Promise<
+  | { invitation: UserInvitation; token: string; existingUser: boolean }
+  | "forbidden" | "already_pending" | "account_in_other_workspace" | "last_owner"
+> {
   const actor = await actorRole(executor, actorId, workspaceId);
   if (!actor || (role === "owner" && actor !== "owner")) return "forbidden";
   const normalizedEmail = email.trim().toLowerCase();
 
   return executor.transaction(async (tx) => {
-    const [existing] = await tx
-      .select({ id: users.id })
-      .from(users)
-      .where(sql`lower(${users.email}) = ${normalizedEmail}`)
-      .limit(1);
-    if (existing) {
-      if (workspaceId) {
-        await tx.insert(workspaceMembers).values({
-          workspaceId,
-          userId: existing.id,
-          role,
-          status: "active",
-        }).onConflictDoUpdate({
-          target: [workspaceMembers.workspaceId, workspaceMembers.userId],
-          set: { role, status: "active" },
-        });
-      } else {
-        await tx
-          .update(users)
-          .set({ appRole: role, status: "active", updatedAt: new Date() })
-          .where(eq(users.id, existing.id));
-      }
+    // The invitation row refers to the workspace. Taking that reference first
+    // means nothing else is waited for while the membership is locked.
+    if (workspaceId) {
+      await tx.select({ id: workspaces.id }).from(workspaces)
+        .where(eq(workspaces.id, workspaceId)).for("key share");
     }
-
     const [pending] = await tx
       .select({ id: userInvitations.id })
       .from(userInvitations)
@@ -198,6 +187,55 @@ export async function createUserInvitation(
       ))
       .limit(1);
     if (pending) return "already_pending";
+
+    const [existing] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(sql`lower(${users.email}) = ${normalizedEmail}`)
+      .limit(1);
+    if (existing) {
+      if (workspaceId) await lockUser(existing.id, tx);
+      const [target] = workspaceId
+        ? await tx
+            .select({ role: workspaceMembers.role, status: workspaceMembers.status })
+            .from(workspaceMembers)
+            .where(and(
+              eq(workspaceMembers.workspaceId, workspaceId),
+              eq(workspaceMembers.userId, existing.id),
+            ))
+            .for("update")
+        : await tx
+            .select({ role: users.appRole, status: users.status })
+            .from(users)
+            .where(eq(users.id, existing.id))
+            .for("update");
+      // Restores someone who already belongs here. An account that has never
+      // been in this workspace joins only if its owner agrees, and there is
+      // no way to ask them yet, so that is refused.
+      if (!target) return "account_in_other_workspace";
+      // Inviting an owner follows the same rules as changing their role.
+      if (target.role === "owner" && actor !== "owner") return "forbidden";
+      if (
+        target.role === "owner" && role !== "owner"
+        && !(await hasOtherOwner(existing.id, workspaceId, tx))
+      ) return "last_owner";
+      if (workspaceId) {
+        await tx
+          .update(workspaceMembers)
+          .set({ role, status: "active" })
+          .where(and(
+            eq(workspaceMembers.workspaceId, workspaceId),
+            eq(workspaceMembers.userId, existing.id),
+          ));
+        if (target.status === "inactive") await endAccessTo(workspaceId, existing.id, tx);
+      } else {
+        await tx
+          .update(users)
+          .set({ appRole: role, status: "active", updatedAt: new Date() })
+          .where(eq(users.id, existing.id));
+        if (target.status === "inactive") await endAccess(existing.id, tx);
+      }
+    }
 
     const token = crypto.randomUUID();
     const [invitation] = await tx
@@ -223,6 +261,52 @@ export async function createUserInvitation(
   });
 }
 
+/** Whether an active owner remains besides this person. */
+async function hasOtherOwner(
+  userId: string,
+  workspaceId: string | undefined,
+  tx: Db,
+): Promise<boolean> {
+  const [other] = workspaceId
+    ? await tx
+        .select({ id: workspaceMembers.userId })
+        .from(workspaceMembers)
+        .where(and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          eq(workspaceMembers.role, "owner"),
+          eq(workspaceMembers.status, "active"),
+          ne(workspaceMembers.userId, userId),
+        ))
+        .limit(1)
+    : await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(and(
+          eq(users.appRole, "owner"),
+          eq(users.status, "active"),
+          ne(users.id, userId),
+        ))
+        .limit(1);
+  return other !== undefined;
+}
+
+async function endAccess(userId: string, executor: Db): Promise<void> {
+  await executor.delete(sessions).where(eq(sessions.userId, userId));
+  await executor.delete(apiTokens).where(eq(apiTokens.userId, userId));
+}
+
+/**
+ * Sessions and tokens belong to the person, and open one workspace: their
+ * oldest active one. They end here unless that is a different workspace, whose
+ * access is not this one's to take away. Called while the membership is active:
+ * before a deactivation, and after a reactivation, so that anything left from
+ * before does not work again.
+ */
+async function endAccessTo(workspaceId: string, userId: string, tx: Db): Promise<void> {
+  const opens = await findActiveWorkspace(userId, tx);
+  if (!opens || opens.workspaceId === workspaceId) await endAccess(userId, tx);
+}
+
 export async function updateManagedUser(
   actorId: string,
   targetId: string,
@@ -234,6 +318,9 @@ export async function updateManagedUser(
   if (!actor) return "forbidden";
   if (workspaceId) {
     return executor.transaction(async (tx) => {
+      // The person, then the membership, before any other lock: see
+      // lockActiveMemberIds.
+      await lockUser(targetId, tx);
       const [target] = await tx
         .select({
           id: users.id,
@@ -249,25 +336,16 @@ export async function updateManagedUser(
         .where(and(
           eq(workspaceMembers.workspaceId, workspaceId),
           eq(workspaceMembers.userId, targetId),
-        ));
+        ))
+        .for("update", { of: workspaceMembers });
       if (!target) return "not_found";
       if (target.role === "owner" && actor !== "owner") return "forbidden";
       if (patch.role === "owner" && actor !== "owner") return "forbidden";
       if (targetId === actorId && patch.status === "inactive") return "self_deactivation";
       const removesOwner = target.role === "owner"
         && (patch.role && patch.role !== "owner" || patch.status === "inactive");
-      if (removesOwner) {
-        const [otherOwner] = await tx
-          .select({ id: workspaceMembers.userId })
-          .from(workspaceMembers)
-          .where(and(
-            eq(workspaceMembers.workspaceId, workspaceId),
-            eq(workspaceMembers.role, "owner"),
-            eq(workspaceMembers.status, "active"),
-            ne(workspaceMembers.userId, targetId),
-          ));
-        if (!otherOwner) return "last_owner";
-      }
+      if (removesOwner && !(await hasOtherOwner(targetId, workspaceId, tx))) return "last_owner";
+      if (patch.status === "inactive") await endAccessTo(workspaceId, targetId, tx);
       const [membership] = await tx
         .update(workspaceMembers)
         .set(patch)
@@ -279,6 +357,9 @@ export async function updateManagedUser(
           role: workspaceMembers.role,
           status: workspaceMembers.status,
         });
+      if (patch.status === "active" && target.status === "inactive") {
+        await endAccessTo(workspaceId, targetId, tx);
+      }
       return { ...target, ...membership! };
     });
   }
@@ -291,18 +372,7 @@ export async function updateManagedUser(
 
     const removesOwner = target.appRole === "owner"
       && (patch.role && patch.role !== "owner" || patch.status === "inactive");
-    if (removesOwner) {
-      const [otherOwner] = await tx
-        .select({ id: users.id })
-        .from(users)
-        .where(and(
-          eq(users.appRole, "owner"),
-          eq(users.status, "active"),
-          ne(users.id, targetId),
-        ))
-        .limit(1);
-      if (!otherOwner) return "last_owner";
-    }
+    if (removesOwner && !(await hasOtherOwner(targetId, undefined, tx))) return "last_owner";
 
     const [updated] = await tx
       .update(users)
@@ -317,8 +387,8 @@ export async function updateManagedUser(
         status: users.status,
         createdAt: users.createdAt,
       });
-    if (patch.status === "inactive") {
-      await tx.delete(sessions).where(eq(sessions.userId, targetId));
+    if (patch.status && patch.status !== target.status) {
+      await endAccess(targetId, tx);
     }
     return updated!;
   });
@@ -362,8 +432,11 @@ export async function claimUserInvitation(
         eq(userInvitations.status, "pending"),
         sql`${userInvitations.expiresAt} > now()`,
       ))
-      .limit(1);
+      .limit(1)
+      // Checked again if it is being revoked at this moment.
+      .for("update");
     if (!invitation) return;
+    await lockUser(userId, tx);
     if (invitation.workspaceId) {
       await tx.insert(workspaceMembers).values({
         workspaceId: invitation.workspaceId,

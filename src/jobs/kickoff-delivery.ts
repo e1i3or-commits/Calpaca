@@ -7,6 +7,7 @@ import { and, eq, lt } from "drizzle-orm";
 import { getAuth } from "../auth/index";
 import { getDb } from "../db/client";
 import { listBookingsNeedingReminder } from "../db/booking-repo";
+import { activeMemberIds } from "../db/active-members";
 import { getWritableConnectionForUser } from "../db/sync-repo";
 import { bindKickoffCalendar,claimKickoffDelivery,failKickoffDelivery,finishKickoffEmail,isKickoffDeliveryBooking,queueKickoffReminder,restoreInviteContext,startKickoffEmail,supersedeKickoffDelivery,sweepKickoffDeliveries,verifyKickoffCalendar,type Delivery } from "../db/kickoff-delivery-repo";
 import { isMailerConfigured,sendInviteMail,type InviteMail,type SendResult } from "../notifications/mailer";
@@ -68,6 +69,9 @@ export async function processKickoffDelivery(row:Delivery,deps:KickoffDeliveryDe
       });
       if(issue)throw new KickoffProviderError(issue);
     }
+    // Nobody's calendar is written to once they stop being an active member.
+    const organizer=row.snapshot.hosts[0];
+    if(organizer&&!(await activeMemberIds({workspaceId:row.workspaceId},[organizer.id],db)).has(organizer.id))throw new KickoffProviderError("organizer_inactive");
     const credentials=await deps.credentials(row);
     const calendarId=await bindKickoffCalendar(row.id,attempt,credentials.calendarId,db);
     // A booking moved before its first dispatch has no Google event yet.

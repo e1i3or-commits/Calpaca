@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, ne, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { getDb } from "./client";
 import * as schema from "./schema";
-import { webhookDeliveries, webhooks } from "./schema";
+import { bookings, eventTypes, timeSuggestions, webhookDeliveries, webhooks } from "./schema";
+import { getMeetingPollWorkspaceId } from "./poll-repo";
 import type { WebhookEventKind } from "../core/webhook/payload";
 
 type Db = NodePgDatabase<typeof schema>;
@@ -34,14 +35,14 @@ function toRow(row: typeof webhooks.$inferSelect): WebhookRow {
   return { id: row.id, url: row.url, events: row.events, secret: row.secret, active: row.active };
 }
 
+/** The subscriptions one workspace's events go to. The workspace is required, so
+ * an event can only ever reach its own workspace. */
 export async function listActiveWebhooks(
+  workspaceId: string,
   executor: Db = getDb(),
-  workspaceId?: string,
 ): Promise<WebhookRow[]> {
   const rows = await executor.select().from(webhooks).where(
-    workspaceId
-      ? and(eq(webhooks.active, true), eq(webhooks.workspaceId, workspaceId))
-      : eq(webhooks.active, true),
+    and(eq(webhooks.active, true), eq(webhooks.workspaceId, workspaceId)),
   );
   return rows.map(toRow);
 }
@@ -53,9 +54,33 @@ export async function listWebhooks(executor: Db = getDb(), workspaceId?: string)
   return rows.map(toRow);
 }
 
-export async function getWebhook(id: string, executor: Db = getDb()): Promise<WebhookRow | null> {
+export async function getWebhook(
+  id: string,
+  executor: Db = getDb(),
+): Promise<(WebhookRow & { readonly workspaceId: string }) | null> {
   const [row] = await executor.select().from(webhooks).where(eq(webhooks.id, id));
-  return row ? toRow(row) : null;
+  return row ? { ...toRow(row), workspaceId: row.workspaceId } : null;
+}
+
+/** The workspace of the booking, suggestion or poll a delivery body describes,
+ * read from that record alone. Null when the record is gone. */
+export async function getEventWorkspaceId(
+  body: string,
+  executor: Db = getDb(),
+): Promise<string | null> {
+  const { data } = JSON.parse(body) as {
+    data?: { booking?: { id: string }; suggestion?: { id: string }; poll?: { publicId: string } };
+  };
+  if (data?.poll) return getMeetingPollWorkspaceId(data.poll.publicId, executor);
+  const [row] = data?.booking
+    ? await executor.select({ workspaceId: bookings.workspaceId }).from(bookings)
+        .where(eq(bookings.id, data.booking.id))
+    : data?.suggestion
+      ? await executor.select({ workspaceId: eventTypes.workspaceId }).from(timeSuggestions)
+          .innerJoin(eventTypes, eq(eventTypes.id, timeSuggestions.eventTypeId))
+          .where(eq(timeSuggestions.id, data.suggestion.id))
+      : [];
+  return row?.workspaceId ?? null;
 }
 
 /** Secret is generated server-side and returned exactly once (on create);
@@ -112,6 +137,8 @@ export async function createWebhookDelivery(
   await executor.insert(webhookDeliveries).values(input);
 }
 
+/** Records how an attempt ended. A delivery that has succeeded stays delivered,
+ * whatever happens to a later run of the same job. */
 export async function recordWebhookDeliveryAttempt(
   id: string,
   outcome: {
@@ -132,7 +159,10 @@ export async function recordWebhookDeliveryAttempt(
       lastError: outcome.error ?? null,
       completedAt: completed ? new Date() : null,
     })
-    .where(eq(webhookDeliveries.id, id));
+    .where(and(
+      eq(webhookDeliveries.id, id),
+      ...(outcome.delivered ? [] : [ne(webhookDeliveries.status, "delivered")]),
+    ));
 }
 
 export async function listWebhookDeliveries(

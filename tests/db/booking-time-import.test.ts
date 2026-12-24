@@ -8,6 +8,8 @@ import type { GoogleEvent } from "@calpaca/core";
 import * as schema from "../../src/db/schema";
 import { importBookingTimeChanges, recordCalendarWrite } from "../../src/db/booking-time-import";
 import { listBookingsNeedingReminder } from "../../src/db/booking-repo";
+import { updateManagedUser } from "../../src/db/user-management-repo";
+import { overlap, type Db } from "./overlap";
 
 /**
  * A standard booking moved by its organizer in Google Calendar takes the new
@@ -61,6 +63,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("importBookingTimeChanges", () =
         googleEventId: "evt-1",
       })
       .returning();
+    await db.insert(schema.workspaceMembers).values(
+      [organizer!, colleague!].map((user) => ({ workspaceId: booking!.workspaceId, userId: user.id })),
+    );
     await db.insert(schema.bookingEvents).values({
       bookingId: booking!.id,
       kind: "created",
@@ -140,6 +145,59 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("importBookingTimeChanges", () =
       await f.pool.end();
     }
   });
+
+  test("only an active member of the booking's workspace moves it from Google", async () => {
+    const f = await setup();
+    try {
+      const organizer = eq(schema.workspaceMembers.userId, f.connection.userId);
+      await f.db.update(schema.workspaceMembers).set({ status: "inactive" }).where(organizer);
+      await importBookingTimeChanges(f.connection.id, [f.movedEvent()], f.db);
+      expect((await f.current()).startsAt.toISOString()).toBe(f.originalStart.toISOString());
+      expect(await f.db.select().from(schema.bookingCalendarObservations)).toHaveLength(0);
+
+      // Being active in some other workspace is not enough.
+      const [elsewhere] = await f.db.insert(schema.workspaces)
+        .values({ name: "Elsewhere", slug: `elsewhere-${crypto.randomUUID()}` }).returning();
+      await f.db.insert(schema.workspaceMembers)
+        .values({ workspaceId: elsewhere!.id, userId: f.connection.userId });
+      await importBookingTimeChanges(f.connection.id, [f.movedEvent()], f.db);
+      expect((await f.current()).startsAt.toISOString()).toBe(f.originalStart.toISOString());
+
+      await f.db.update(schema.workspaceMembers).set({ status: "active" }).where(organizer);
+      await importBookingTimeChanges(f.connection.id, [f.movedEvent()], f.db);
+      expect((await f.current()).startsAt.toISOString()).toBe(f.movedStart.toISOString());
+    } finally {
+      await f.pool.end();
+    }
+  });
+
+  for (const first of ["deactivation", "move"] as const) {
+    test(`a move and a deactivation at the same moment: the ${first} is first`, async () => {
+      const f = await setup();
+      try {
+        const admin = f.colleagueConnection.userId;
+        await f.db.update(schema.workspaceMembers).set({ role: "admin" })
+          .where(eq(schema.workspaceMembers.userId, admin));
+        const deactivate = (db: Db) => updateManagedUser(
+          admin, f.connection.userId, { status: "inactive" }, f.booking.workspaceId, db,
+        );
+        const move = (db: Db) =>
+          importBookingTimeChanges(f.connection.id, [f.movedEvent()], db);
+
+        const [, , waited] = first === "deactivation"
+          ? await overlap(f.db, deactivate, () => move(f.db))
+          : await overlap(f.db, move, () => deactivate(f.db));
+        const [membership] = await f.db.select().from(schema.workspaceMembers)
+          .where(eq(schema.workspaceMembers.userId, f.connection.userId));
+        expect(membership!.status).toBe("inactive");
+        expect((await f.current()).startsAt.toISOString())
+          .toBe((first === "deactivation" ? f.originalStart : f.movedStart).toISOString());
+        expect(waited).toBe(true);
+      } finally {
+        await f.pool.end();
+      }
+    });
+  }
 
   test("a Calpaca reschedule not yet written to Google is not reverted by the old event", async () => {
     const f = await setup();

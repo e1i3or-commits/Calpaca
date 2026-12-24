@@ -10,7 +10,7 @@ import {
   setGoogleEventId,
   type InviteContext,
 } from "../db/booking-repo";
-import { getWritableConnectionForUser } from "../db/sync-repo";
+import { getWritableConnectionForMember } from "../db/sync-repo";
 import { recordCalendarWrite } from "../db/booking-time-import";
 import { deleteEvent, insertEvent, patchEventTime } from "../sync/google";
 import { isMailerConfigured, sendInviteMail } from "../notifications/mailer";
@@ -126,15 +126,35 @@ export async function sendInvite(bookingId: string, kind: InviteKind): Promise<v
   console.log(`[jobs] invite ${kind} for ${bookingId} sent`);
 }
 
+/** Whose calendar a booking may be written to, injected so a test can watch
+ * which hosts are asked for. */
+export interface CalendarWriteDeps {
+  readonly getConnection: typeof getWritableConnectionForMember;
+  readonly getAccessToken: (userId: string) => Promise<string | null | undefined>;
+}
+
+const defaultCalendarWriteDeps: CalendarWriteDeps = {
+  getConnection: getWritableConnectionForMember,
+  getAccessToken: async (userId) => (await getAuth().api.getAccessToken({
+    body: { providerId: "google", userId },
+  })).accessToken,
+};
+
 /**
  * Best-effort write-through to the organizer host's Google calendar. Returns
  * whether a Google event exists for the booking after this call — the email
  * attaches the ICS only when it does not. Never throws: a Google outage must
  * not block the confirmation email, and the ICS fallback keeps a calendar
- * artifact in that window. Retries of the job are safe: the event id is
- * persisted before the email is sent, so a retry sees it and skips insert.
+ * artifact in that window. The same fallback covers a host who is no longer an
+ * active member of the workspace: their calendar is left alone. Retries of the
+ * job are safe: the event id is persisted before the email is sent, so a retry
+ * sees it and skips insert.
  */
-async function syncGoogleEvent(ctx: InviteContext, kind: InviteKind): Promise<boolean> {
+export async function syncGoogleEvent(
+  ctx: InviteContext,
+  kind: InviteKind,
+  deps: CalendarWriteDeps = defaultCalendarWriteDeps,
+): Promise<boolean> {
   const { booking, hosts } = ctx;
   const [organizer] = hosts;
   if (!organizer) return false;
@@ -142,12 +162,9 @@ async function syncGoogleEvent(ctx: InviteContext, kind: InviteKind): Promise<bo
   if (kind === "reminder") return existingId !== null;
 
   try {
-    const conn = await getWritableConnectionForUser(organizer.id);
+    const conn = await deps.getConnection(booking.eventTypeId, organizer.id);
     if (!conn) return false;
-    const token = await getAuth().api.getAccessToken({
-      body: { providerId: "google", userId: organizer.id },
-    });
-    const accessToken = token.accessToken;
+    const accessToken = await deps.getAccessToken(organizer.id);
     if (!accessToken) return existingId !== null;
     const calendarId = conn.externalCalendarId;
 

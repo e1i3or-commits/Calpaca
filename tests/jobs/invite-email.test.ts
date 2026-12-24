@@ -7,6 +7,7 @@ const NOW = Temporal.Instant.from("2026-07-28T12:00:00Z");
 
 function context(guestEmails: string[] = []): InviteContext {
   return {
+    workspaceId: "workspace-1",
     booking: {
       id: "b1",
       eventTypeId: "et1",

@@ -92,7 +92,12 @@ export interface BookingDeps {
   ) => Promise<string | undefined>;
   readonly getEventTypeForBookingById: (id: string) => Promise<BookingEventTypeConfig | null>;
   readonly getEventTypeHosts: (eventTypeId: string) => Promise<EventTypeHostRecord[]>;
-  readonly getSchedulesForUsers: (userIds: readonly string[]) => Promise<HostSchedule[]>;
+  /** Only active members of the event type's workspace come back, so nobody
+   * else can be offered or booked. */
+  readonly getSchedulesForUsers: (
+    userIds: readonly string[],
+    eventTypeId?: string,
+  ) => Promise<HostSchedule[]>;
   readonly getBusyForUsers: (userIds: readonly string[], window: Interval) => Promise<HostBusy[]>;
   readonly getCapacityAwareBusyForUsers?: (
     userIds: readonly string[],
@@ -168,7 +173,8 @@ const defaultDeps: BookingDeps = {
   resolveWorkspaceId: publicWorkspaceId,
   getEventTypeForBookingById: (id) => dbGetEventTypeForBookingById(id),
   getEventTypeHosts: (eventTypeId) => dbGetEventTypeHosts(eventTypeId),
-  getSchedulesForUsers: (userIds) => dbGetSchedulesForUsers(userIds),
+  getSchedulesForUsers: (userIds, eventTypeId) =>
+    dbGetSchedulesForUsers(userIds, undefined, eventTypeId),
   getBusyForUsers: (userIds, window) => dbGetBusyForUsers(userIds, window),
   getCapacityAwareBusyForUsers: (userIds, window, eventTypeId, capacity) =>
     dbGetCapacityAwareBusyForUsers(userIds, window, eventTypeId, capacity),
@@ -488,7 +494,7 @@ export async function rescheduleAuthorizedBooking(
 
   const now = deps.now();
   const window = paddedWindow(slot, eventType.bufferBeforeMin, eventType.bufferAfterMin);
-  const scheduleRows = await deps.getSchedulesForUsers(booking.hostUserIds);
+  const scheduleRows = await deps.getSchedulesForUsers(booking.hostUserIds, eventType.id);
   const capacity = eventType.capacity ?? 1;
   const busyRows = capacity > 1 && deps.getCapacityAwareBusyForUsers
     ? await deps.getCapacityAwareBusyForUsers(
@@ -713,7 +719,7 @@ export function createBookingRoutes(deps: BookingDeps = defaultDeps): Hono {
     if (targetHostIds.length === 0) return c.json({ error: "event_type_not_found" }, 404);
 
     const window = paddedWindow(slot, eventType.bufferBeforeMin, eventType.bufferAfterMin);
-    const scheduleRows = await deps.getSchedulesForUsers(targetHostIds);
+    const scheduleRows = await deps.getSchedulesForUsers(targetHostIds, eventType.id);
     const capacity = eventType.capacity ?? 1;
     const busyRows = capacity > 1 && deps.getCapacityAwareBusyForUsers
       ? await deps.getCapacityAwareBusyForUsers(
@@ -877,7 +883,10 @@ export function createBookingRoutes(deps: BookingDeps = defaultDeps): Hono {
     if (eventType.mode === "round_robin") {
       const hosts = await deps.getEventTypeHosts(eventType.id);
       const pool = hosts.filter((host) => host.role !== "optional");
-      const schedules = await deps.getSchedulesForUsers(pool.map((host) => host.userId));
+      const schedules = await deps.getSchedulesForUsers(
+        pool.map((host) => host.userId),
+        eventType.id,
+      );
       const weightByUser = new Map<string, number>();
       for (const host of pool) weightByUser.set(host.userId, host.weight);
       for (const schedule of schedules) {

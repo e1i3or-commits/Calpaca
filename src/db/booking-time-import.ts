@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Temporal } from "@js-temporal/polyfill";
 import type { GoogleEvent } from "@calpaca/core";
+import { lockActiveMemberIds } from "./active-members";
 import { appendEvent } from "./booking-repo";
 import { getDb } from "./client";
 import { loadKickoffContext } from "./kickoff-context";
@@ -64,7 +65,8 @@ async function calpacaMoveReachedGoogle(tx: Db, bookingId: string, seen: Observa
  * Imports time changes the organizer made in Google to standard bookings (the
  * event Calpaca inserted into their calendar), so reminders and the dashboard
  * follow the meeting. Onboarding bookings are left to
- * reconcileCalendarBookingTimes. Never sends email or writes back to Google.
+ * reconcileCalendarBookingTimes. An organizer who is not an active member of the
+ * booking's workspace cannot move it. Never sends email or writes back to Google.
  */
 export async function importBookingTimeChanges(
   connectionId: string,
@@ -88,7 +90,7 @@ export async function importBookingTimeChanges(
   if (organized.length === 0) return;
 
   const owned = await db
-    .select({ id: s.bookings.id, googleEventId: s.bookings.googleEventId, eventTypeId: s.bookings.eventTypeId })
+    .select({ id: s.bookings.id, googleEventId: s.bookings.googleEventId, eventTypeId: s.bookings.eventTypeId, workspaceId: s.bookings.workspaceId })
     .from(s.bookings)
     .where(and(
       eq(s.bookings.status, "confirmed"),
@@ -104,6 +106,9 @@ export async function importBookingTimeChanges(
     if (await loadKickoffContext(booking.eventTypeId, db)) continue;
 
     await db.transaction(async (tx) => {
+      // Before the booking lock, the order confirming a booking uses.
+      const active = await lockActiveMemberIds({ workspaceId: booking.workspaceId }, [organizerUserId], tx);
+      if (!active.has(organizerUserId)) return;
       const [current] = await tx.select().from(s.bookings).where(eq(s.bookings.id, booking.id)).for("update");
       if (!current || current.status !== "confirmed" || current.googleEventId !== event.id) return;
       const [seen] = await tx

@@ -10,7 +10,7 @@ type, local start time, and allowed duration, then run the check. Results show
 each configured host and one actionable category:
 
 - available;
-- missing schedule;
+- missing schedule, or no longer an active member of the workspace;
 - outside recurring working hours;
 - blocked by time off or a date override;
 - calendar or existing-booking conflict;

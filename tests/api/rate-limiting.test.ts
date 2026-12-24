@@ -167,6 +167,10 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("hold expiry under load", () => 
         ])
         .returning();
       if (!eventTypes[0] || !eventTypes[1]) throw new Error("failed to create event types");
+      await db.insert(schema.workspaceMembers).values({
+        workspaceId: eventTypes[0].workspaceId,
+        userId: host.id,
+      });
 
       const expiredAt = new Date(NOW.subtract({ seconds: 1 }).epochMilliseconds);
       await db.insert(schema.holds).values(
