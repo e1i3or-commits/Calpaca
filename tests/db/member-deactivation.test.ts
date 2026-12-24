@@ -13,6 +13,7 @@ import { confirmHold, confirmReschedule, createHold } from "../../src/db/holds-r
 import { createUserInvitation, updateManagedUser } from "../../src/db/user-management-repo";
 import { ensureWorkspaceForUser } from "../../src/db/workspace-repo";
 import * as schema from "../../src/db/schema";
+import { overlap, type Db } from "./overlap";
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -48,7 +49,6 @@ describe.skipIf(!url || process.env.DATABASE_URL !== url)("deactivating a member
     };
   }
   type Fixture = Awaited<ReturnType<typeof fixture>>;
-  type Tx = Parameters<Parameters<Fixture["db"]["transaction"]>[0]>[0];
 
   const app = new Hono<AuthEnv>();
   app.use("*", requireSession);
@@ -242,28 +242,6 @@ describe.skipIf(!url || process.env.DATABASE_URL !== url)("deactivating a member
     }
   });
 
-  /** Runs `first` and holds its transaction open until `second` is waiting for
-   * it, or has finished without waiting. */
-  async function overlap<A, B>(
-    f: Fixture, first: (tx: Tx) => Promise<A>, second: () => Promise<B>,
-  ) {
-    let running!: Promise<B>;
-    const before = await f.db.transaction(async (tx) => {
-      const result = await first(tx);
-      let settled = false;
-      running = second().finally(() => { settled = true; });
-      for (let tries = 0; tries < 200 && !settled; tries += 1) {
-        const waiting = await f.db.execute(sql`
-          select 1 from pg_stat_activity
-          where datname = current_database() and wait_event_type = 'Lock'`);
-        if (waiting.rows.length > 0) break;
-        await Bun.sleep(5);
-      }
-      return result;
-    });
-    return [before, await running] as const;
-  }
-
   const slotAt = (hour: number) => ({
     start: Temporal.Instant.from(`2027-05-03T${hour}:00Z`),
     end: Temporal.Instant.from(`2027-05-03T${hour}:30Z`),
@@ -280,7 +258,7 @@ describe.skipIf(!url || process.env.DATABASE_URL !== url)("deactivating a member
       if (!held.ok) throw new Error("hold refused");
       return held.value.map((row) => row.id);
     };
-    const confirm = (holdIds: string[], db: Fixture["db"] | Tx = f.db) => confirmHold(
+    const confirm = (holdIds: string[], db: Db = f.db) => confirmHold(
       holdIds, { email: "invitee@example.test", name: "Invitee", timezone: "UTC" }, db,
     );
     return { hold, confirm };
@@ -303,7 +281,7 @@ describe.skipIf(!url || process.env.DATABASE_URL !== url)("deactivating a member
       ];
       for (const { run, refused } of attempts) {
         const [, late] = await overlap(
-          f,
+          f.db,
           (tx) => updateManagedUser(f.owner, f.member, { status: "inactive" }, f.first, tx),
           run as () => Promise<unknown>,
         );
@@ -324,14 +302,14 @@ describe.skipIf(!url || process.env.DATABASE_URL !== url)("deactivating a member
       const { hold, confirm } = await meeting(f);
       const deactivate = () => setStatus(f, f.member, f.first, "inactive");
       const [token] = await overlap(
-        f, (tx) => createApiToken(f.member, f.first, "early", null, tx), deactivate,
+        f.db, (tx) => createApiToken(f.member, f.first, "early", null, tx), deactivate,
       );
       expect(token).not.toBe("inactive");
       expect(await credentials(f, f.member)).toEqual({ sessions: 0, tokens: 0 });
 
       await setStatus(f, f.member, f.first, "active");
       const holdIds = await hold(10);
-      const [booked, after] = await overlap(f, (tx) => confirm(holdIds, tx), deactivate);
+      const [booked, after] = await overlap(f.db, (tx) => confirm(holdIds, tx), deactivate);
       expect(booked.ok).toBe(true);
       expect(after).toMatchObject({ status: "inactive" });
     } finally {

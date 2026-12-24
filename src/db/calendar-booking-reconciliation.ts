@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { GoogleEvent } from "@calpaca/core";
-import { activeMemberIds } from "./active-members";
+import { activeMemberIds, lockActiveMemberIds } from "./active-members";
 import { kickoffHosts, loadKickoffContext } from "./kickoff-context";
 import * as s from "./schema";
 type Db = NodePgDatabase<typeof s>;
@@ -21,7 +21,9 @@ export async function reconcileCalendarBookingTimes(connectionId: string, events
     const bound = candidate.calendarId === "primary" ? connection.email.toLowerCase() : candidate.calendarId;
     const observed = connection.calendar.externalCalendarId === "primary" ? connection.email.toLowerCase() : connection.calendar.externalCalendarId;
     if (!bound || bound !== observed) continue;
-    // Only an active member of the workspace can move its meetings.
+    // Only an active member of the workspace can move its meetings. Checked here
+    // so that an inactive organizer's event is skipped rather than reported as a
+    // sync failure, and again under a lock before anything is written.
     if (!(await activeMemberIds({workspaceId:candidate.workspaceId},[connection.calendar.userId],db)).size) continue;
     // Cancellation, recurrence replacement and attendee changes remain separate
     // operations; this importer is deliberately restricted to timed meetings.
@@ -39,6 +41,7 @@ export async function reconcileCalendarBookingTimes(connectionId: string, events
       const context = await loadKickoffContext(before.eventTypeId,tx);
       if (!context || context.onboarding.workspaceId !== candidate.workspaceId) throw new Error("calendar_booking_context_missing");
       for (const host of [...kickoffHosts(context)].sort()) await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${host},0))`);
+      if (!(await lockActiveMemberIds({workspaceId:candidate.workspaceId},[connection.calendar.userId],tx)).size) return;
       const [booking] = await tx.select().from(s.bookings).where(eq(s.bookings.id,before.id)).for("update");
       if (!booking || booking.status !== "confirmed") return;
       const operations = await tx.select().from(s.kickoffDeliveries).where(eq(s.kickoffDeliveries.bookingId,booking.id)).orderBy(desc(s.kickoffDeliveries.sequence)).for("update");

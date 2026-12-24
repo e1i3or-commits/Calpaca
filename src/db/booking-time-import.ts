@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Temporal } from "@js-temporal/polyfill";
 import type { GoogleEvent } from "@calpaca/core";
-import { activeMemberIds } from "./active-members";
+import { lockActiveMemberIds } from "./active-members";
 import { appendEvent } from "./booking-repo";
 import { getDb } from "./client";
 import { loadKickoffContext } from "./kickoff-context";
@@ -104,10 +104,11 @@ export async function importBookingTimeChanges(
     const range = timedRange(event);
     if (!booking || !range) continue;
     if (await loadKickoffContext(booking.eventTypeId, db)) continue;
-    const active = await activeMemberIds({ workspaceId: booking.workspaceId }, [organizerUserId], db);
-    if (!active.has(organizerUserId)) continue;
 
     await db.transaction(async (tx) => {
+      // Before the booking lock, the order confirming a booking uses.
+      const active = await lockActiveMemberIds({ workspaceId: booking.workspaceId }, [organizerUserId], tx);
+      if (!active.has(organizerUserId)) return;
       const [current] = await tx.select().from(s.bookings).where(eq(s.bookings.id, booking.id)).for("update");
       if (!current || current.status !== "confirmed" || current.googleEventId !== event.id) return;
       const [seen] = await tx

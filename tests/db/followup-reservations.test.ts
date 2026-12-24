@@ -25,6 +25,8 @@ import {updateOnboardingClientContact,syncWorkspaceClientContact} from "../../sr
 import {resolveClientContact} from "../../src/db/onboarding-contact-state";
 import {listEndedFollowups,listEndedFollowupsPage} from "../../src/db/onboarding-meetings-repo";
 import {getEngagementSeries,listEngagementSeries} from "../../src/db/engagement-series-repo";
+import {updateManagedUser} from "../../src/db/user-management-repo";
+import {overlap,type Db} from "./overlap";
 async function fixture() {
  const pool=new Pool({connectionString:process.env.TEST_DATABASE_URL}),db=drizzle(pool,{schema:s});
  await migrate(db,{migrationsFolder:"drizzle"});await db.execute(sql`truncate table ${s.users}, ${s.workspaces} restart identity cascade`);await db.delete(s.kickoffDeliveryWorker);
@@ -562,6 +564,19 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("organizer calendar time reconci
    await f.db.update(s.workspaceMembers).set({status:"active"}).where(membership);
    await reconcileCalendarBookingTimes(f.connection.id,[f.google],f.db,f.observedAt);
    expect(await startsAt()).toBe(f.start.toISOString());
+  }finally{await f.pool.end();}
+ });
+ for(const first of ["deactivation","move"] as const)test(`a move and a deactivation at the same moment: the ${first} is first`,async()=>{
+  const f=await calendarFixture();try{
+   const organizer=f.connection.userId,admin=f.actor.userId;expect(organizer).not.toBe(admin);
+   await f.db.update(s.workspaceMembers).set({role:"admin"}).where(eq(s.workspaceMembers.userId,admin));
+   const deactivate=(db:Db)=>updateManagedUser(admin,organizer,{status:"inactive"},f.ws,db);
+   const move=(db:Db)=>reconcileCalendarBookingTimes(f.connection.id,[f.google],db,f.observedAt);
+   const [,,waited]=first==="deactivation"?await overlap(f.db,deactivate,()=>move(f.db)):await overlap(f.db,move,()=>deactivate(f.db));
+   expect((await f.db.select().from(s.workspaceMembers).where(eq(s.workspaceMembers.userId,organizer)))[0]!.status).toBe("inactive");
+   const [booking]=await f.db.select().from(s.bookings).where(eq(s.bookings.id,f.reserved.bookingId));
+   expect(booking!.startsAt.toISOString()).toBe(first==="deactivation"?f.occurrence.startsAt:f.start.toISOString());
+   expect(waited).toBe(true);
   }finally{await f.pool.end();}
  });
  test("ignores attendee copies and refuses wrong event identity without changing a booking",async()=>{
