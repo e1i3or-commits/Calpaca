@@ -192,15 +192,6 @@ export async function attachConversationPlaybook(
   const row = await loadEventType(workspaceId, eventTypeId, executor);
   if (!row || row.engagementId) return "playbook_not_available" as const;
   return executor.transaction(async (tx) => {
-    const [copy] = await tx
-      .insert(schema.eventTypes)
-      .values({
-        ...row,
-        id: undefined,
-        engagementId,
-        slug: await nextSlug(workspaceId, row.title, tx),
-      })
-      .returning({ id: schema.eventTypes.id });
     const hosts = await tx
       .select({
         userId: schema.eventTypeHosts.userId,
@@ -211,6 +202,21 @@ export async function attachConversationPlaybook(
       .where(eq(schema.eventTypeHosts.eventTypeId, eventTypeId));
     const active = await activeMemberIds({ workspaceId }, hosts.map((host) => host.userId), tx);
     const activeHosts = hosts.filter((host) => active.has(host.userId));
+    // Everyone who isn't optional has to attend a group meeting. The other modes
+    // need one host, so they are copied as long as somebody is left.
+    const missesHost = row.mode === "group"
+      ? hosts.some((host) => host.role !== "optional" && !active.has(host.userId))
+      : hosts.length > 0 && activeHosts.length === 0;
+    if (missesHost) return "required_host_not_active" as const;
+    const [copy] = await tx
+      .insert(schema.eventTypes)
+      .values({
+        ...row,
+        id: undefined,
+        engagementId,
+        slug: await nextSlug(workspaceId, row.title, tx),
+      })
+      .returning({ id: schema.eventTypes.id });
     if (activeHosts.length > 0) {
       await tx.insert(schema.eventTypeHosts).values(
         activeHosts.map((host) => ({ ...host, eventTypeId: copy!.id })),

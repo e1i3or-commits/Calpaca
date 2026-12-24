@@ -109,4 +109,16 @@ describe("conversation routes", () => {
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ error: "playbook_not_available" });
   });
+
+  test("says when a playbook needs a host who is not active", async () => {
+    const app = createConversationRoutes(deps({
+      attach: (async () => "required_host_not_active") as ConversationDeps["attach"],
+    }));
+    const response = await app.request(
+      `/api/me/engagements/${ENGAGEMENT_ID}/conversations/${EVENT_TYPE_ID}/attach`,
+      { method: "POST" },
+    );
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "required_host_not_active" });
+  });
 });

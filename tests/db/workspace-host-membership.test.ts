@@ -113,9 +113,11 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("hosts must be active workspace 
       minimumNoticeMin: 0,
       mode,
     }).returning();
-    await f.db.insert(schema.eventTypeHosts).values(
-      hosts.map((host) => ({ ...host, eventTypeId: row!.id })),
-    );
+    if (hosts.length > 0) {
+      await f.db.insert(schema.eventTypeHosts).values(
+        hosts.map((host) => ({ ...host, eventTypeId: row!.id })),
+      );
+    }
     return row!.id;
   }
 
@@ -416,6 +418,41 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("hosts must be active workspace 
         .innerJoin(schema.eventTypes, eq(schema.eventTypes.id, schema.eventTypeHosts.eventTypeId))
         .where(eq(schema.eventTypes.engagementId, engagement.id));
       expect(copied.map((host) => host.userId)).toEqual([f.owner]);
+    } finally {
+      await f.pool.end();
+    }
+  });
+
+  test("a playbook that needs an inactive host is not copied", async () => {
+    const f = await fixture();
+    try {
+      const actor = { userId: f.owner, workspaceRole: "owner" as const };
+      const { engagement } = await createEngagement(f.home, actor, {
+        clientName: "Client", name: "Launch", type: "project", status: "active",
+        visibility: "workspace", accountLeadUserId: f.owner,
+      }, f.db);
+      const copy = async (
+        hosts: Parameters<typeof savedEventType>[1],
+        mode: Parameters<typeof savedEventType>[2],
+      ) => {
+        await f.db.delete(schema.eventTypeHosts);
+        await f.db.delete(schema.eventTypes);
+        const id = await savedEventType(f, hosts, mode);
+        const result = await attachConversationPlaybook(f.home, actor, engagement.id, id, f.db);
+        const copied = await f.db.select({ userId: schema.eventTypeHosts.userId })
+          .from(schema.eventTypes)
+          .leftJoin(schema.eventTypeHosts, eq(schema.eventTypes.id, schema.eventTypeHosts.eventTypeId))
+          .where(eq(schema.eventTypes.engagementId, engagement.id));
+        return { result, copied: copied.map((host) => host.userId) };
+      };
+      const refused = { result: "required_host_not_active" as const, copied: [] };
+
+      const required = { userId: f.owner, role: "required" as const };
+      expect(await copy([required, { userId: f.former, role: "required" }], "group")).toEqual(refused);
+      expect(await copy([{ userId: f.former }], "solo")).toEqual(refused);
+      expect(await copy([required, { userId: f.former, role: "optional" }], "group"))
+        .toEqual({ result: "attached", copied: [f.owner] });
+      expect(await copy([], "group")).toMatchObject({ result: "attached" });
     } finally {
       await f.pool.end();
     }

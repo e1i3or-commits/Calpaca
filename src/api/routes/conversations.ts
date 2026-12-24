@@ -125,6 +125,9 @@ export function createConversationRoutes(deps: ConversationDeps = defaultDeps) {
     if (result === "playbook_not_available") {
       return c.json({ error: "playbook_not_available" }, 409);
     }
+    if (result === "required_host_not_active") {
+      return c.json({ error: "required_host_not_active" }, 409);
+    }
     return c.json({ ok: true });
   });
 

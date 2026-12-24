@@ -54,6 +54,10 @@ tracked with annotated Git tags named `v<version>`.
 - Teams are managed only from the workspace they belong to, and only active
   members of that workspace can be added to them.
 
+- A playbook that needs a host who is no longer active can't be added to client
+  work until its hosts are changed or the person is reactivated. Optional hosts
+  who are not active are left out of the copy.
+
 - Inviting an email address that already has an account outside the workspace
   is refused with an explanation. Inviting or reactivating a former member of
   the workspace works as before.
