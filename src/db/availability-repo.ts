@@ -1,10 +1,11 @@
 import type { BookingWindow } from "../core/availability/booking-window-schema";
-import { and, eq, gt, gte, inArray, lt, notExists } from "drizzle-orm";
+import { and, eq, exists, gt, gte, inArray, lt, ne, notExists, or } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Temporal } from "@js-temporal/polyfill";
+import { activeMemberIds } from "./active-members";
 import { getDb } from "./client";
 import * as schema from "./schema";
-import { bookingPages, bookings, calendarBusyCache, calendarConnections, eventTypeHosts, eventTypes, holds, schedules, teams, users, workspaces } from "./schema";
+import { bookingPages, bookings, calendarBusyCache, calendarConnections, eventTypeHosts, eventTypes, holds, schedules, teams, users, workspaceMembers, workspaces } from "./schema";
 import type {
   Interval,
   BookingQuestion,
@@ -150,7 +151,10 @@ export async function getPublicBookingPage(
         })
         .from(eventTypeHosts)
         .innerJoin(users, eq(eventTypeHosts.userId, users.id))
-        .where(inArray(eventTypeHosts.eventTypeId, rows.map((row) => row.id)))
+        .where(and(
+          inArray(eventTypeHosts.eventTypeId, rows.map((row) => row.id)),
+          hostIsActiveMember(executor),
+        ))
         .orderBy(users.name)
     : [];
   return {
@@ -258,6 +262,25 @@ function toInstant(date: Date): Temporal.Instant {
 
 function toDate(instant: Temporal.Instant): Date {
   return new Date(instant.epochMilliseconds);
+}
+
+/** Keeps `event_type_hosts` rows whose person is an active member of the
+ * workspace that owns the event type. The query must join `users`. */
+function hostIsActiveMember(executor: Db) {
+  return and(
+    eq(users.status, "active"),
+    exists(
+      executor
+        .select({ userId: workspaceMembers.userId })
+        .from(workspaceMembers)
+        .innerJoin(eventTypes, eq(eventTypes.workspaceId, workspaceMembers.workspaceId))
+        .where(and(
+          eq(eventTypes.id, eventTypeHosts.eventTypeId),
+          eq(workspaceMembers.userId, eventTypeHosts.userId),
+          eq(workspaceMembers.status, "active"),
+        )),
+    ),
+  );
 }
 
 /** Loads one event type by its public slug, or null if none matches. */
@@ -368,12 +391,18 @@ export async function getEventTypeProfile(
       .select({ name: users.name, title: users.title, image: users.image })
       .from(eventTypeHosts)
       .innerJoin(users, eq(eventTypeHosts.userId, users.id))
-      .where(eq(eventTypeHosts.eventTypeId, eventTypeId)),
+      .where(and(eq(eventTypeHosts.eventTypeId, eventTypeId), hostIsActiveMember(executor))),
   ]);
   return { teamName: teamRows[0]?.teamName ?? null, hosts: hostRows };
 }
 
-/** Loads every host assigned to an event type, with their round-robin/group role. */
+/**
+ * Loads the hosts an event type can book, with their round-robin/group role.
+ * People who are not active members of its workspace are left out, except a
+ * required host of a group link: they stay listed, and getSchedulesForUsers
+ * gives them no schedule, so the link reports a setup problem instead of
+ * booking the meeting without someone it needs.
+ */
 export async function getEventTypeHosts(
   eventTypeId: string,
   executor: Db = getDb(),
@@ -388,14 +417,34 @@ export async function getEventTypeHosts(
     })
     .from(eventTypeHosts)
     .innerJoin(users, eq(eventTypeHosts.userId, users.id))
-    .where(eq(eventTypeHosts.eventTypeId, eventTypeId));
+    .innerJoin(eventTypes, eq(eventTypes.id, eventTypeHosts.eventTypeId))
+    .where(and(
+      eq(eventTypeHosts.eventTypeId, eventTypeId),
+      or(
+        hostIsActiveMember(executor),
+        and(eq(eventTypes.mode, "group"), ne(eventTypeHosts.role, "optional")),
+      ),
+    ));
 }
 
-/** Loads each user's working-hours schedule, keyed by userId. Users without one are omitted. */
+/**
+ * Loads each user's working-hours schedule, keyed by userId, plus the schedules
+ * of anyone they forward to. Users without one are omitted. Pass `eventTypeId`
+ * whenever the result decides who can be booked: people who are not active
+ * members of that event type's workspace, hosts and forward targets alike, are
+ * then omitted too, and nobody without a schedule is ever free.
+ */
 export async function getSchedulesForUsers(
-  userIds: readonly string[],
+  requestedUserIds: readonly string[],
   executor: Db = getDb(),
+  eventTypeId?: string,
 ): Promise<HostSchedule[]> {
+  const bookable = async (ids: readonly string[]) => {
+    if (!eventTypeId) return [...ids];
+    const active = await activeMemberIds({ eventTypeId }, ids, executor);
+    return ids.filter((id) => active.has(id));
+  };
+  const userIds = await bookable(requestedUserIds);
   if (userIds.length === 0) return [];
 
   const found = await executor
@@ -408,11 +457,11 @@ export async function getSchedulesForUsers(
     .from(schedules)
     .where(inArray(schedules.userId, [...userIds]));
   const byUser = new Map(found.map((row) => [row.userId, row]));
-  let pending = [...new Set(found.flatMap((row) =>
+  let pending = await bookable([...new Set(found.flatMap((row) =>
     row.overrides.flatMap((override) =>
       override.forwardToUserId ? [override.forwardToUserId] : [],
     ),
-  ))].filter((id) => !byUser.has(id));
+  ))].filter((id) => !byUser.has(id)));
 
   // Resolve forwarding chains in bounded batches. The visited map makes
   // cycles harmless; the depth cap protects against malformed legacy data.
@@ -427,11 +476,11 @@ export async function getSchedulesForUsers(
       .from(schedules)
       .where(inArray(schedules.userId, pending));
     for (const row of rows) byUser.set(row.userId, row);
-    pending = [...new Set(rows.flatMap((row) =>
+    pending = await bookable([...new Set(rows.flatMap((row) =>
       row.overrides.flatMap((override) =>
         override.forwardToUserId ? [override.forwardToUserId] : [],
       ),
-    ))].filter((id) => !byUser.has(id));
+    ))].filter((id) => !byUser.has(id)));
   }
 
   // Workspace closed days (US holidays, a conference) close every host like their own time off.

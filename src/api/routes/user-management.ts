@@ -28,7 +28,8 @@ const updateSchema = z.object({
 type InviteResult =
   | { invitation: ManagementDirectory["invitations"][number]; token: string; existingUser: boolean }
   | "forbidden"
-  | "already_pending";
+  | "already_pending"
+  | "account_in_other_workspace";
 
 export interface UserManagementDeps {
   readonly requireAuth: MiddlewareHandler<AuthEnv>;

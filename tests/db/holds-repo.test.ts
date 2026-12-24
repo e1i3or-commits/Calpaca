@@ -41,6 +41,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("holds-repo", () => {
       .returning();
     const [host1, host2, host3] = hostRows;
     if (!host1 || !host2 || !host3) throw new Error("failed to insert host fixtures");
+    await db.insert(schema.workspaceMembers).values(
+      hostRows.map((host) => ({ workspaceId: eventType.workspaceId, userId: host.id })),
+    );
 
     return { pool, db, eventType, host1, host2, host3 };
   }

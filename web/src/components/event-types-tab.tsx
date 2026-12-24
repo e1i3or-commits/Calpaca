@@ -510,6 +510,9 @@ export function EventTypesTab({
                 form={editing.form}
                 validationIssues={validationIssues}
                 users={users}
+                inactiveHosts={(eventTypes?.find((eventType) => eventType.id === editing.id)?.hosts ?? [])
+                  .filter((host) => host.active === false)
+                  .map((host) => ({ id: host.userId, name: host.name }))}
                 schedules={schedules}
                 teams={teams}
                 folders={folders}
@@ -1072,6 +1075,7 @@ function EventTypeForm({
   form,
   validationIssues,
   users,
+  inactiveHosts,
   schedules,
   teams,
   folders,
@@ -1085,6 +1089,8 @@ function EventTypeForm({
   form: EventTypeInput;
   validationIssues: Array<{ path: Array<string | number>; message: string }>;
   users: DirectoryUser[];
+  /** Hosts already on this event type who are no longer active members. */
+  inactiveHosts: { id: string; name: string }[];
   schedules: Schedule[];
   teams: Team[];
   folders: EventTypeFolder[];
@@ -1502,7 +1508,7 @@ function EventTypeForm({
                   <div className="space-y-2 border-t border-border pt-3">
                     <p className="text-xs font-medium text-muted-foreground">Per-host override</p>
                     {form.hosts.map((host) => {
-                      const person = users.find((user) => user.id === host.userId);
+                      const person = [...users, ...inactiveHosts].find((user) => user.id === host.userId);
                       const override = location.hostOverrides?.[host.userId] ?? {};
                       return (
                         <div key={host.userId} className="grid gap-2 sm:grid-cols-[140px_1fr] sm:items-center">
@@ -1697,11 +1703,17 @@ function EventTypeForm({
         onToggle={toggleSection}
       >
       <div className="flex flex-col gap-4">
+        {inactiveHosts.some((host) => form.hosts.some((listed) => listed.userId === host.id)) && (
+          <p className="text-sm text-destructive">
+            People who are not active in this workspace can't be booked. Remove them or choose someone else.
+          </p>
+        )}
         <div className="flex flex-col gap-1.5">
           <Label>{form.mode === "group" ? "Required hosts" : "Hosts"}</Label>
           <PeoplePicker
             users={users}
             selected={requiredHosts}
+            inactive={inactiveHosts}
             max={form.mode === "solo" ? 1 : undefined}
             fullHint="Solo events have one host. To add more, change Mode to Round robin or Group (all hosts)."
             onChange={(ids) => setHosts(ids, optionalHosts)}
@@ -1713,6 +1725,7 @@ function EventTypeForm({
             <PeoplePicker
               users={users}
               selected={optionalHosts}
+              inactive={inactiveHosts}
               onChange={(ids) => setHosts(requiredHosts, ids)}
             />
           </div>

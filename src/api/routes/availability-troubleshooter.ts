@@ -40,7 +40,7 @@ routes.post("/api/me/availability-troubleshooter", async (c) => {
   const end = start.add({ minutes: parsed.data.durationMinutes });
   const slot = { start, end };
   const hostIds = eventType.hosts.map((host) => host.userId);
-  const schedules = await getSchedulesForUsers(hostIds);
+  const schedules = await getSchedulesForUsers(hostIds, undefined, eventType.id);
   const schedulesByUser = new Map(schedules.map((schedule) => [schedule.userId, schedule]));
   const window = {
     start: start.subtract({ minutes: eventType.bufferBeforeMin }),

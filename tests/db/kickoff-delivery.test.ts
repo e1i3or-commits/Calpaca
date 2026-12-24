@@ -113,6 +113,20 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("durable kickoff delivery",()=>{
    [row]=await f.db.select().from(s.kickoffDeliveries);expect(row?.status).toBe("delivered");expect((await getBookingById(f.bookingId,f.db))?.inviteStatus).toBe("delivered");
   }finally{await f.pool.end();}
  });
+ test("an organizer who is no longer an active member gets no calendar write, and the delivery is flagged for retry",async()=>{
+  const f=await fixture();try {
+   let credentialRequests=0,sends=0;
+   const dependencies={...deps(()=>{sends++;}),credentials:async()=>{credentialRequests++;return {calendarId:"primary",accessToken:"synthetic"};}};
+   const organizer=f.delivery.snapshot.hosts[0]!.id;
+   const setStatus=(status:"active"|"inactive")=>f.db.update(s.workspaceMembers).set({status}).where(eq(s.workspaceMembers.userId,organizer));
+   await setStatus("inactive");await runKickoffDeliveryBatch(dependencies,f.db);
+   expect((await f.db.select().from(s.kickoffDeliveries))[0]).toMatchObject({status:"needs_attention",issueCode:"organizer_inactive"});
+   expect(credentialRequests).toBe(0);expect(sends).toBe(0);
+   await setStatus("active");expect((await retryKickoffDelivery(f.ws,f.delivery.id,f.actor.userId,f.db)).kind).toBe("queued");
+   await runKickoffDeliveryBatch(dependencies,f.db);
+   expect(credentialRequests).toBe(1);expect(sends).toBe(1);
+  }finally{await f.pool.end();}
+ });
  test("expired email leases become explicit incidents; calendar leases can recover",async()=>{
   const f=await fixture();try {
    const first=await claimKickoffDelivery(f.db);if(!first)throw new Error("missing claim");

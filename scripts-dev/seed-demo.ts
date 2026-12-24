@@ -4,6 +4,7 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "../src/db/client";
 import { eventTypeHosts, eventTypes, schedules, users } from "../src/db/schema";
+import { ensureWorkspaceForUser } from "../src/db/workspace-repo";
 
 const SLUG = "intro-call";
 const db = getDb();
@@ -14,6 +15,9 @@ if (!user) {
   console.error(`no user with email ${email} — sign in first (SEED_EMAIL overrides)`);
   process.exit(1);
 }
+
+// Only an active workspace member can be booked; sign-in would do this too.
+await ensureWorkspaceForUser(user.id);
 
 const weekdays = [1, 2, 3, 4, 5].map((dow) => ({ dow, start: "09:00", end: "17:00" }));
 let [schedule] = await db.select().from(schedules).where(eq(schedules.userId, user.id));

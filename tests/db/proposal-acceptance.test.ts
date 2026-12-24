@@ -28,6 +28,10 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("proposal booking conversion", (
         title: "Kickoff",
         durationMinutes: 30,
       }).returning();
+      await db.insert(schema.workspaceMembers).values({
+        workspaceId: eventType!.workspaceId,
+        userId: host!.id,
+      });
       const [client] = await db.insert(schema.clients).values({
         workspaceId: eventType!.workspaceId,
         name: "Acme",

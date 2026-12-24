@@ -956,7 +956,8 @@ export type AdminEventType = {
   emailVerificationRequired?: boolean;
   guestsEnabled?: boolean;
   locations?: EventLocation[];
-  hosts: (EventTypeHost & { name: string; email: string })[];
+  /** `active` is false for a host who is no longer an active workspace member. */
+  hosts: (EventTypeHost & { name: string; email: string; active?: boolean })[];
 };
 
 export type EventTypeInput = Omit<AdminEventType, "id" | "ownerUserId" | "hosts" | "folderId"> & {

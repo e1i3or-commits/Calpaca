@@ -159,7 +159,10 @@ export async function createUserInvitation(
   expiresAt: Date,
   workspaceId?: string,
   executor: Db = getDb(),
-): Promise<{ invitation: UserInvitation; token: string; existingUser: boolean } | "forbidden" | "already_pending"> {
+): Promise<
+  | { invitation: UserInvitation; token: string; existingUser: boolean }
+  | "forbidden" | "already_pending" | "account_in_other_workspace"
+> {
   const actor = await actorRole(executor, actorId, workspaceId);
   if (!actor || (role === "owner" && actor !== "owner")) return "forbidden";
   const normalizedEmail = email.trim().toLowerCase();
@@ -172,15 +175,18 @@ export async function createUserInvitation(
       .limit(1);
     if (existing) {
       if (workspaceId) {
-        await tx.insert(workspaceMembers).values({
-          workspaceId,
-          userId: existing.id,
-          role,
-          status: "active",
-        }).onConflictDoUpdate({
-          target: [workspaceMembers.workspaceId, workspaceMembers.userId],
-          set: { role, status: "active" },
-        });
+        // Restores someone who already belongs here. An account that has never
+        // been in this workspace joins only if its owner agrees, and there is
+        // no way to ask them yet, so that is refused.
+        const restored = await tx
+          .update(workspaceMembers)
+          .set({ role, status: "active" })
+          .where(and(
+            eq(workspaceMembers.workspaceId, workspaceId),
+            eq(workspaceMembers.userId, existing.id),
+          ))
+          .returning({ userId: workspaceMembers.userId });
+        if (restored.length === 0) return "account_in_other_workspace";
       } else {
         await tx
           .update(users)

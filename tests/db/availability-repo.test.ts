@@ -335,6 +335,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("availability-repo getPublicBook
       .returning();
     const [zoe, rafael] = hostRows;
     if (!zoe || !rafael) throw new Error("failed to insert host fixtures");
+    await db.insert(schema.workspaceMembers).values(
+      hostRows.map((host) => ({ workspaceId: workspace.id, userId: host.id })),
+    );
 
     const eventTypeRows = await db
       .insert(schema.eventTypes)

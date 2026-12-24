@@ -25,6 +25,19 @@ tracked with annotated Git tags named `v<version>`.
   invite people. A workspace member could previously change roles, including
   making themselves an admin, through the API.
 
+- Hosts of an event type, and the teammate a schedule forwards to, must be
+  active members of the workspace. This is checked when they are added and
+  again before a time is offered, held, booked or written to a calendar. An
+  event type that already lists someone since deactivated stays editable and
+  marks them as not active. A group link that requires them shows no times
+  until they are removed or reactivated. Meetings already booked with them can
+  be cancelled but not moved, and their calendar is no longer updated: the
+  invitee gets the change by email.
+
+- Inviting an email address that already has an account outside the workspace
+  is refused with an explanation. Inviting or reactivating a former member of
+  the workspace works as before.
+
 - In user management, **Deactivate** is tinted red and **Reactivate** in the primary color so
   the two read differently at a glance.
 

@@ -1827,7 +1827,7 @@ function durationLabel(minutes: number): string {
 
 const DIAGNOSTIC_COPY: Record<AvailabilityDiagnostic["hosts"][number]["reason"], string> = {
   available: "Available",
-  schedule_missing: "No availability schedule is connected",
+  schedule_missing: "No availability schedule is connected, or no longer an active member",
   outside_working_hours: "Outside recurring working hours",
   time_off: "Blocked by a date override or time off",
   calendar_conflict: "Conflicts with a busy calendar event or booking",
@@ -3523,6 +3523,10 @@ function ScheduleForm({
                   })}
                 >
                   <option value="">Do not forward</option>
+                  {override.forwardToUserId && people.length > 0
+                    && !people.some((person) => person.id === override.forwardToUserId) && (
+                    <option value={override.forwardToUserId}>Someone not active in this workspace</option>
+                  )}
                   {people.map((person) => (
                     <option key={person.id} value={person.id}>
                       {person.name} · {person.email}

@@ -1,6 +1,7 @@
 import type { BookingWindow } from "../core/availability/booking-window-schema";
 import { and, asc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { activeMemberIds } from "./active-members";
 import { getDb } from "./client";
 import * as schema from "./schema";
 import {
@@ -79,6 +80,25 @@ export async function listSchedulesForUser(userId: string, executor: Db = getDb(
   return executor.select().from(schedules).where(eq(schedules.userId, userId));
 }
 
+/** True when every teammate this schedule newly forwards to is an active member
+ * of the workspace. Targets already saved on it are left alone, so a schedule
+ * stays editable after a colleague is deactivated. */
+async function forwardTargetsAllowed(
+  overrides: readonly ScheduleOverride[],
+  saved: readonly ScheduleOverride[],
+  workspaceId: string | undefined,
+  executor: Db,
+): Promise<boolean> {
+  const targets = (list: readonly ScheduleOverride[]) =>
+    list.flatMap((override) => override.forwardToUserId ? [override.forwardToUserId] : []);
+  const known = new Set(targets(saved));
+  const added = targets(overrides).filter((id) => !known.has(id));
+  if (added.length === 0) return true;
+  if (!workspaceId) return false;
+  const active = await activeMemberIds({ workspaceId }, added, executor);
+  return added.every((id) => active.has(id));
+}
+
 export async function createSchedule(
   input: {
     userId: string;
@@ -88,7 +108,11 @@ export async function createSchedule(
     overrides: ScheduleOverride[];
   },
   executor: Db = getDb(),
-): Promise<ScheduleRecord> {
+  workspaceId?: string,
+): Promise<ScheduleRecord | "forward_target_not_active"> {
+  if (!(await forwardTargetsAllowed(input.overrides, [], workspaceId, executor))) {
+    return "forward_target_not_active";
+  }
   const [row] = await executor.insert(schedules).values(input).returning();
   return row!;
 }
@@ -103,7 +127,18 @@ export async function updateSchedule(
     overrides: ScheduleOverride[];
   }>,
   executor: Db = getDb(),
-): Promise<ScheduleRecord | null> {
+  workspaceId?: string,
+): Promise<ScheduleRecord | null | "forward_target_not_active"> {
+  if (patch.overrides) {
+    const [saved] = await executor
+      .select({ overrides: schedules.overrides })
+      .from(schedules)
+      .where(and(eq(schedules.id, id), eq(schedules.userId, userId)));
+    if (!saved) return null;
+    if (!(await forwardTargetsAllowed(patch.overrides, saved.overrides, workspaceId, executor))) {
+      return "forward_target_not_active";
+    }
+  }
   const [row] = await executor
     .update(schedules)
     .set(patch)
@@ -367,7 +402,9 @@ export interface AdminEventType {
     readonly enabled: boolean;
     readonly autoExpireHoldsMin?: number;
   };
-  readonly hosts: readonly (EventTypeHostInput & { name: string; email: string })[];
+  /** `active` is false for a host who is no longer an active member of the
+   * workspace: they stay listed so an editor can see them, but are never booked. */
+  readonly hosts: readonly (EventTypeHostInput & { name: string; email: string; active?: boolean })[];
 }
 
 async function hostsFor(
@@ -383,9 +420,15 @@ async function hostsFor(
       weight: eventTypeHosts.weight,
       name: users.name,
       email: users.email,
+      active: sql<boolean>`coalesce(${schema.workspaceMembers.status} = 'active' and ${users.status} = 'active', false)`,
     })
     .from(eventTypeHosts)
     .innerJoin(users, eq(users.id, eventTypeHosts.userId))
+    .innerJoin(eventTypes, eq(eventTypes.id, eventTypeHosts.eventTypeId))
+    .leftJoin(schema.workspaceMembers, and(
+      eq(schema.workspaceMembers.workspaceId, eventTypes.workspaceId),
+      eq(schema.workspaceMembers.userId, eventTypeHosts.userId),
+    ))
     .where(inArray(eventTypeHosts.eventTypeId, [...eventTypeIds]));
   const byEventType = new Map<string, AdminEventType["hosts"][number][]>();
   for (const { eventTypeId, ...host } of rows) {
@@ -674,7 +717,7 @@ export async function createEventType(
   input: EventTypeInput,
   executor: Db = getDb(),
   workspaceId?: string,
-): Promise<AdminEventType | "slug_taken"> {
+): Promise<AdminEventType | "slug_taken" | "host_not_active_member"> {
   return executor.transaction(async (tx) => {
     const resolvedWorkspaceId = workspaceId ?? (
       await tx
@@ -692,6 +735,9 @@ export async function createEventType(
         eq(eventTypes.workspaceId, resolvedWorkspaceId),
       ));
     if (existing) return "slug_taken";
+    const hostIds = input.hosts.map((host) => host.userId);
+    const active = await activeMemberIds({ workspaceId: resolvedWorkspaceId }, hostIds, tx);
+    if (hostIds.some((hostId) => !active.has(hostId))) return "host_not_active_member";
     const [row] = await tx
       .insert(eventTypes)
       .values({
@@ -717,10 +763,16 @@ export async function updateEventType(
   input: EventTypeInput,
   executor: Db = getDb(),
   workspaceId?: string,
-): Promise<AdminEventType | null> {
+): Promise<AdminEventType | null | "host_not_active_member"> {
   return executor.transaction(async (tx) => {
     const existing = await getEventTypeForAdmin(id, userId, tx, workspaceId);
     if (!existing) return null;
+    // Only people being added are checked: a link that still lists someone
+    // since deactivated has to stay editable, and booking skips them anyway.
+    const listed = new Set(existing.hosts.map((host) => host.userId));
+    const added = input.hosts.map((host) => host.userId).filter((hostId) => !listed.has(hostId));
+    const active = await activeMemberIds({ eventTypeId: id }, added, tx);
+    if (added.some((hostId) => !active.has(hostId))) return "host_not_active_member";
     const [row] = await tx
       .update(eventTypes)
       .set({

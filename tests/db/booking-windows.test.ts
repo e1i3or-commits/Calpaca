@@ -18,6 +18,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("booking window persistence and 
       const [workspace] = await db.insert(schema.workspaces).values({ name: "Booking windows test", slug: `test-${key}` }).returning();
       const [host] = await db.insert(schema.users).values({ name: "Test host", email: `${key}@example.test` }).returning();
       if (!workspace || !host) throw new Error("Missing test fixture");
+      await db.insert(schema.workspaceMembers).values({ workspaceId: workspace.id, userId: host.id });
       const window = { timezone: "UTC", startDate: "2027-05-01", endDate: "2027-05-31", weeklyWindows: null, excludedDates: [] };
       const input = { title: "Screening", slug: `screen-${key}`, durationMinutes: 30, mode: "solo" as const, bufferBeforeMin: 0, bufferAfterMin: 0, minimumNoticeMin: 0, rollingWindowDays: 90, scheduleId: null, teamId: null, hosts: [{ userId: host.id, role: "member" as const, weight: 100 }] };
       const link = await createEventType(host.id, { ...input, bookingWindow: window }, db, workspace.id);

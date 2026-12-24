@@ -5,6 +5,7 @@ import {
   type PlaybookStatus,
 } from "../core/engagement/playbook";
 import type { EngagementActor } from "../core/engagement/permissions";
+import { activeMemberIds } from "./active-members";
 import { getEventTypeForAdmin } from "./admin-repo";
 import { getDb } from "./client";
 import { getEngagement } from "./engagement-repo";
@@ -208,9 +209,11 @@ export async function attachConversationPlaybook(
       })
       .from(schema.eventTypeHosts)
       .where(eq(schema.eventTypeHosts.eventTypeId, eventTypeId));
-    if (hosts.length > 0) {
+    const active = await activeMemberIds({ workspaceId }, hosts.map((host) => host.userId), tx);
+    const activeHosts = hosts.filter((host) => active.has(host.userId));
+    if (activeHosts.length > 0) {
       await tx.insert(schema.eventTypeHosts).values(
-        hosts.map((host) => ({ ...host, eventTypeId: copy!.id })),
+        activeHosts.map((host) => ({ ...host, eventTypeId: copy!.id })),
       );
     }
     return "attached" as const;

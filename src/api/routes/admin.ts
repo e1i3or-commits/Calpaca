@@ -89,7 +89,7 @@ export interface AdminDeps {
     timezone: string;
     rules: ScheduleRule[];
     overrides: ScheduleOverride[];
-  }) => Promise<ScheduleRecord>;
+  }, workspaceId?: string) => Promise<ScheduleRecord | "forward_target_not_active">;
   readonly updateSchedule: (
     id: string,
     userId: string,
@@ -99,7 +99,8 @@ export interface AdminDeps {
       rules: ScheduleRule[];
       overrides: ScheduleOverride[];
     }>,
-  ) => Promise<ScheduleRecord | null>;
+    workspaceId?: string,
+  ) => Promise<ScheduleRecord | null | "forward_target_not_active">;
   readonly deleteSchedule: (id: string, userId: string) => Promise<"deleted" | "not_found" | "in_use">;
   readonly listTeamsForUser: (userId: string, workspaceId?: string) => Promise<TeamRecord[]>;
   readonly createTeam: (input: {
@@ -128,13 +129,13 @@ export interface AdminDeps {
     ownerUserId: string,
     input: EventTypeInput,
     workspaceId?: string,
-  ) => Promise<AdminEventType | "slug_taken">;
+  ) => Promise<AdminEventType | "slug_taken" | "host_not_active_member">;
   readonly updateEventType: (
     id: string,
     userId: string,
     input: EventTypeInput,
     workspaceId?: string,
-  ) => Promise<AdminEventType | null>;
+  ) => Promise<AdminEventType | null | "host_not_active_member">;
   readonly deleteEventType: (id: string, userId: string, workspaceId?: string) => Promise<"deleted" | "not_found" | "in_use">;
   readonly listEventTypeFolders: (workspaceId: string) => Promise<EventTypeFolderRecord[]>;
   readonly createEventTypeFolder: (
@@ -204,8 +205,9 @@ const defaultDeps: AdminDeps = {
   requireAuth: requireSession,
   listUsers: (workspaceId) => listUsers(undefined, workspaceId),
   listSchedulesForUser: (userId) => listSchedulesForUser(userId),
-  createSchedule: (input) => createSchedule(input),
-  updateSchedule: (id, userId, patch) => updateSchedule(id, userId, patch),
+  createSchedule: (input, workspaceId) => createSchedule(input, undefined, workspaceId),
+  updateSchedule: (id, userId, patch, workspaceId) =>
+    updateSchedule(id, userId, patch, undefined, workspaceId),
   deleteSchedule: (id, userId) => deleteSchedule(id, userId),
   listTeamsForUser: (userId, workspaceId) =>
     listTeamsForUser(userId, undefined, workspaceId),
@@ -712,22 +714,24 @@ export function createAdminRoutes(deps: AdminDeps = defaultDeps): Hono<AuthEnv> 
   router.post("/api/me/schedules", async (c) => {
     const parsed = scheduleBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "invalid_body", issues: parsed.error.issues }, 400);
-    const userId = c.get("user").id;
+    const { id: userId, workspaceId } = c.get("user");
     if (parsed.data.overrides.some((override) => override.forwardToUserId === userId)) {
       return c.json({ error: "cannot_forward_to_self" }, 409);
     }
-    const row = await deps.createSchedule({ userId, ...parsed.data });
+    const row = await deps.createSchedule({ userId, ...parsed.data }, workspaceId);
+    if (row === "forward_target_not_active") return c.json({ error: row }, 400);
     return c.json(row, 201);
   });
 
   router.put("/api/me/schedules/:id", async (c) => {
     const parsed = scheduleBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "invalid_body", issues: parsed.error.issues }, 400);
-    const userId = c.get("user").id;
+    const { id: userId, workspaceId } = c.get("user");
     if (parsed.data.overrides.some((override) => override.forwardToUserId === userId)) {
       return c.json({ error: "cannot_forward_to_self" }, 409);
     }
-    const row = await deps.updateSchedule(c.req.param("id"), userId, parsed.data);
+    const row = await deps.updateSchedule(c.req.param("id"), userId, parsed.data, workspaceId);
+    if (row === "forward_target_not_active") return c.json({ error: row }, 400);
     if (!row) return c.json({ error: "schedule_not_found" }, 404);
     return c.json(row);
   });
@@ -883,6 +887,7 @@ export function createAdminRoutes(deps: AdminDeps = defaultDeps): Hono<AuthEnv> 
     }
     const result = await deps.createEventType(user.id, parsed.data, user.workspaceId);
     if (result === "slug_taken") return c.json({ error: "slug_taken" }, 409);
+    if (result === "host_not_active_member") return c.json({ error: result }, 400);
     return c.json(result, 201);
   });
 
@@ -903,6 +908,7 @@ export function createAdminRoutes(deps: AdminDeps = defaultDeps): Hono<AuthEnv> 
       user.workspaceId,
     );
     if (!result) return c.json({ error: "event_type_not_found" }, 404);
+    if (result === "host_not_active_member") return c.json({ error: result }, 400);
     return c.json(result);
   });
 

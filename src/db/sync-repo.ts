@@ -2,6 +2,7 @@ import { reconcileCalendarBookingTimes } from "./calendar-booking-reconciliation
 import { importBookingTimeChanges } from "./booking-time-import";
 import { and, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { activeMemberIds } from "./active-members";
 import { getDb } from "./client";
 import * as schema from "./schema";
 import { calendarBusyCache, calendarConnections } from "./schema";
@@ -130,6 +131,17 @@ export async function getWritableConnectionForUser(
     ?? rows.find((row) => row.externalCalendarId === "primary")
     ?? rows[0]
     ?? null;
+}
+
+/** The calendar an event type's booking may be written to: the host's own, and
+ * only while they are an active member of the event type's workspace. */
+export async function getWritableConnectionForMember(
+  eventTypeId: string,
+  userId: string,
+  executor: Db = getDb(),
+): Promise<ConnectionRow | null> {
+  const active = await activeMemberIds({ eventTypeId }, [userId], executor);
+  return active.has(userId) ? getWritableConnectionForUser(userId, executor) : null;
 }
 
 export async function updateConnectionPreferences(

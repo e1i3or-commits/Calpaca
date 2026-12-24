@@ -117,6 +117,21 @@ describe("user management routes", () => {
     expect(((await response.json()) as { delivery: string }).delivery).toBe("sent");
   });
 
+  test("an account from another workspace is refused and gets no email", async () => {
+    let mails = 0;
+    const response = await createUserManagementRoutes(deps({
+      invite: async () => "account_in_other_workspace",
+      mailConfigured: () => true,
+      sendMail: async () => { mails += 1; return { rejected: [] }; },
+    })).request("/api/me/user-management/invitations", {
+      method: "POST",
+      body: JSON.stringify({ email: "person@example.test", role: "member" }),
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "account_in_other_workspace" });
+    expect(mails).toBe(0);
+  });
+
   test("validates updates and maps lifecycle conflicts", async () => {
     const routes = createUserManagementRoutes(deps({
       updateUser: async () => "last_owner",
