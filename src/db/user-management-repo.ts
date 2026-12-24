@@ -1,5 +1,6 @@
 import { and, asc, eq, ne, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { lockUser } from "./active-members";
 import { getDb } from "./client";
 import * as schema from "./schema";
 import { findActiveWorkspace } from "./workspace-repo";
@@ -193,6 +194,7 @@ export async function createUserInvitation(
       .where(sql`lower(${users.email}) = ${normalizedEmail}`)
       .limit(1);
     if (existing) {
+      if (workspaceId) await lockUser(existing.id, tx);
       const [target] = workspaceId
         ? await tx
             .select({ role: workspaceMembers.role, status: workspaceMembers.status })
@@ -316,6 +318,9 @@ export async function updateManagedUser(
   if (!actor) return "forbidden";
   if (workspaceId) {
     return executor.transaction(async (tx) => {
+      // The person, then the membership, before any other lock: see
+      // lockActiveMemberIds.
+      await lockUser(targetId, tx);
       const [target] = await tx
         .select({
           id: users.id,
@@ -332,7 +337,6 @@ export async function updateManagedUser(
           eq(workspaceMembers.workspaceId, workspaceId),
           eq(workspaceMembers.userId, targetId),
         ))
-        // First, before any other lock: see lockActiveMemberIds.
         .for("update", { of: workspaceMembers });
       if (!target) return "not_found";
       if (target.role === "owner" && actor !== "owner") return "forbidden";
@@ -432,6 +436,7 @@ export async function claimUserInvitation(
       // Checked again if it is being revoked at this moment.
       .for("update");
     if (!invitation) return;
+    await lockUser(userId, tx);
     if (invitation.workspaceId) {
       await tx.insert(workspaceMembers).values({
         workspaceId: invitation.workspaceId,

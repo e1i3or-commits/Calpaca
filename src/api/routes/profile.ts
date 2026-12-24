@@ -115,6 +115,7 @@ export function createProfileRoutes(deps: ProfileDeps = defaultDeps) {
       parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null,
     );
     if (created === "inactive") return c.json({ error: "account_inactive" }, 403);
+    if (created === "workspace_changed") return c.json({ error: "workspace_changed" }, 409);
     return c.json({
       token: created.token,
       record: serializeToken(created.record),

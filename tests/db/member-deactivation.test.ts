@@ -37,8 +37,8 @@ describe.skipIf(!url || process.env.DATABASE_URL !== url)("deactivating a member
       { name: "Both", email: "both@example.test" },
     ]).returning();
     await db.insert(schema.workspaceMembers).values([
-      { workspaceId: first!.id, userId: owner!.id, role: "owner" },
-      { workspaceId: second!.id, userId: owner!.id, role: "owner" },
+      { workspaceId: first!.id, userId: owner!.id, role: "owner", createdAt: new Date("2027-01-01T00:00Z") },
+      { workspaceId: second!.id, userId: owner!.id, role: "owner", createdAt: new Date("2027-02-01T00:00Z") },
       { workspaceId: first!.id, userId: member!.id },
       { workspaceId: first!.id, userId: both!.id, createdAt: new Date("2027-01-01T00:00Z") },
       { workspaceId: second!.id, userId: both!.id, createdAt: new Date("2027-02-01T00:00Z") },
@@ -65,7 +65,7 @@ describe.skipIf(!url || process.env.DATABASE_URL !== url)("deactivating a member
   }
   const apiToken = async (f: Fixture, userId: string) => {
     const created = await createApiToken(userId, f.first, "automation", null, f.db);
-    if (created === "inactive") throw new Error("token refused");
+    if (typeof created === "string") throw new Error("token refused");
     return { authorization: `Bearer ${created.token}` };
   };
   const open = async (headers: Record<string, string>) => {
@@ -316,4 +316,60 @@ describe.skipIf(!url || process.env.DATABASE_URL !== url)("deactivating a member
       await f.pool.end();
     }
   });
+
+  test("a deactivation lets a booking under way save rows about the same person", async () => {
+    const f = await fixture();
+    try {
+      const { hold, confirm } = await meeting(f);
+      const holdIds = await hold(10);
+      const [booked, after, waited] = await overlap(
+        f.db,
+        (tx) => confirm(holdIds, tx),
+        () => setStatus(f, f.member, f.first, "inactive"),
+        (tx) => tx.insert(schema.calendarConnections)
+          .values({ userId: f.member, externalCalendarId: "primary" }),
+      );
+      expect(booked.ok).toBe(true);
+      expect(after).toMatchObject({ status: "inactive" });
+      expect(waited).toBe(true);
+    } finally {
+      await f.pool.end();
+    }
+  });
+
+  // Being active again in the older workspace changes which one tokens open.
+  const waysBack = {
+    "a status change": (f: Fixture, db: Db) =>
+      updateManagedUser(f.owner, f.both, { status: "active" }, f.first, db),
+    "an invitation": (f: Fixture, db: Db) => createUserInvitation(
+      f.owner, "both@example.test", "member", new Date(Date.now() + 60_000), f.first, db,
+    ),
+  };
+  for (const [way, bringBack] of Object.entries(waysBack)) {
+    for (const first of ["reactivation", "token"] as const) {
+      test(`a token opens only the workspace it was made in: ${way}, ${first} first`, async () => {
+        const f = await fixture();
+        try {
+          await setStatus(f, f.both, f.first, "inactive");
+          const create = (db: Db) => createApiToken(f.both, f.second, "newer", null, db);
+          const before = await create(f.db);
+          if (typeof before === "string") throw new Error("token refused");
+          expect(await open({ authorization: `Bearer ${before.token}` }))
+            .toEqual({ status: 200, body: { workspaceId: f.second } });
+
+          const [early, late, waited] = first === "reactivation"
+            ? await overlap<unknown, unknown>(f.db, (tx) => bringBack(f, tx), () => create(f.db))
+            : await overlap<unknown, unknown>(f.db, create, () => bringBack(f, f.db));
+          const [created, reactivated] = first === "reactivation" ? [late, early] : [early, late];
+          expect(typeof reactivated).toBe("object");
+          if (first === "reactivation") expect(created).toBe("workspace_changed");
+          else expect(created).toMatchObject({ record: { name: "newer" } });
+          expect(await credentials(f, f.both)).toEqual({ sessions: 0, tokens: 0 });
+          expect(waited).toBe(true);
+        } finally {
+          await f.pool.end();
+        }
+      });
+    }
+  }
 });

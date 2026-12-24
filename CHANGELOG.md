@@ -41,7 +41,8 @@ tracked with annotated Git tags named `v<version>`.
   Reactivating someone also starts them afresh: anything left from before is
   removed, and they sign in again. A booking or token being created, or
   a meeting being moved in Google Calendar, at the same moment as a deactivation
-  is either finished first or refused.
+  is either finished first or refused. A token is created only if it opens the
+  workspace it was asked for in.
 
 - Only workspace owners and admins can add, pause or delete webhooks. Members
   can still list them.

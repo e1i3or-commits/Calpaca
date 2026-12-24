@@ -15,6 +15,7 @@ export const ERROR_TEXT: Record<string, string> = {
   folder_name_taken: "A folder with that name already exists.",
   folder_not_found: "Folder not found.",
   account_inactive: "This account is not active. Ask a workspace owner to re-enable it.",
+  workspace_changed: "Your workspace has changed. Reload the page and try again.",
   host_not_active_member: "A host you added is not an active member of this workspace. Choose someone else.",
   forward_target_not_active: "The person you forward to is not an active member of this workspace. Choose someone else.",
   already_pending: "This email already has a pending invitation.",

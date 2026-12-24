@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { and, eq, gt, isNull, or } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { lockActiveMemberIds } from "./active-members";
+import { lockActiveMemberIds, lockUser } from "./active-members";
 import { getDb } from "./client";
 import * as schema from "./schema";
+import { findActiveWorkspace } from "./workspace-repo";
 import { apiTokens, users } from "./schema";
 
 type Db = NodePgDatabase<typeof schema>;
@@ -70,8 +71,9 @@ export async function listApiTokens(userId: string, executor: Db = getDb()) {
     .orderBy(apiTokens.createdAt);
 }
 
-/** Creates a token for someone working in `workspaceId`, or returns "inactive"
- * if they are not an active member of it by the time the token is saved. */
+/** Creates a token for someone working in `workspaceId`. By the time it is saved
+ * they may no longer be an active member of it ("inactive"), or their tokens may
+ * open another workspace ("workspace_changed"); then nothing is created. */
 export async function createApiToken(
   userId: string,
   workspaceId: string,
@@ -81,8 +83,11 @@ export async function createApiToken(
 ) {
   const token = `calpaca_${randomBytes(32).toString("base64url")}`;
   return executor.transaction(async (tx) => {
+    await lockUser(userId, tx);
     const active = await lockActiveMemberIds({ workspaceId }, [userId], tx);
     if (!active.has(userId)) return "inactive" as const;
+    const opens = await findActiveWorkspace(userId, tx);
+    if (opens?.workspaceId !== workspaceId) return "workspace_changed" as const;
     const [row] = await tx
       .insert(apiTokens)
       .values({

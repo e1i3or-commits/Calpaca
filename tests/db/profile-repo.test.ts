@@ -29,7 +29,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("profile and API tokens", () => 
       await db.insert(schema.workspaceMembers)
         .values({ workspaceId: workspace!.id, userId: user!.id });
       const created = await createApiToken(user!.id, workspace!.id, "automation", null, db);
-      if (created === "inactive") throw new Error("token refused");
+      if (typeof created === "string") throw new Error("token refused");
       const [stored] = await db
         .select()
         .from(schema.apiTokens)

@@ -43,7 +43,7 @@ describe.skipIf(!url || process.env.DATABASE_URL !== url)("teams belong to one w
     ]);
     const as = async (userId: string) => {
       const created = await createApiToken(userId, home!.id, "test", null, db);
-      if (created === "inactive") throw new Error("token refused");
+      if (typeof created === "string") throw new Error("token refused");
       const { token } = created;
       return async (path: string, method = "GET", body?: unknown) => {
         const app = path.startsWith("/api/me/routing") ? routingRoutes : adminRoutes;

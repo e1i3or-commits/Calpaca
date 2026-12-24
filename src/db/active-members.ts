@@ -26,9 +26,9 @@ export async function activeMemberIds(
 /**
  * The same answer, held until the transaction ends: deactivating one of these
  * people waits for it, and it waits for a deactivation already under way. The
- * two can't end up waiting on each other: a deactivation locks the membership
- * first, and after it only that person's sessions and tokens, which nothing
- * holding this lock waits for.
+ * two can't end up waiting on each other: a deactivation takes lockUser, then
+ * the membership, then that person's sessions and tokens, and nothing holding
+ * this lock waits for any of those.
  */
 export async function lockActiveMemberIds(
   scope: MemberScope,
@@ -39,6 +39,17 @@ export async function lockActiveMemberIds(
   const rows = await activeMembers(scope, userIds, tx)
     .for("share", { of: workspaceMembers });
   return new Set(rows.map((row) => row.userId));
+}
+
+/**
+ * Makes changes to one person's memberships and API tokens happen one at a time,
+ * across every workspace they belong to. Take it before any membership lock.
+ * Saving a row that refers to the person doesn't wait for this lock, so a
+ * booking that already holds their membership can finish.
+ */
+export async function lockUser(userId: string, tx: Db): Promise<void> {
+  await tx.select({ id: users.id }).from(users)
+    .where(eq(users.id, userId)).for("no key update");
 }
 
 function activeMembers(
