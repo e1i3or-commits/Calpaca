@@ -3,11 +3,13 @@ import { describe, expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { eq, sql } from "drizzle-orm";
+import { Temporal } from "@js-temporal/polyfill";
 import { Hono } from "hono";
 import { Pool } from "pg";
 import { getAuth } from "../../src/auth/index";
 import { requireSession, type AuthEnv } from "../../src/auth/session";
 import { createApiToken } from "../../src/db/profile-repo";
+import { confirmHold, confirmReschedule, createHold } from "../../src/db/holds-repo";
 import { updateManagedUser } from "../../src/db/user-management-repo";
 import { ensureWorkspaceForUser } from "../../src/db/workspace-repo";
 import * as schema from "../../src/db/schema";
@@ -46,6 +48,7 @@ describe.skipIf(!url || process.env.DATABASE_URL !== url)("deactivating a member
     };
   }
   type Fixture = Awaited<ReturnType<typeof fixture>>;
+  type Tx = Parameters<Parameters<Fixture["db"]["transaction"]>[0]>[0];
 
   const app = new Hono<AuthEnv>();
   app.use("*", requireSession);
@@ -60,9 +63,11 @@ describe.skipIf(!url || process.env.DATABASE_URL !== url)("deactivating a member
     const signature = createHmac("sha256", secret).update(token).digest("base64");
     return { cookie: `${authCookies.sessionToken.name}=${encodeURIComponent(`${token}.${signature}`)}` };
   }
-  const apiToken = async (f: Fixture, userId: string) => ({
-    authorization: `Bearer ${(await createApiToken(userId, "automation", null, f.db)).token}`,
-  });
+  const apiToken = async (f: Fixture, userId: string) => {
+    const created = await createApiToken(userId, f.first, "automation", null, f.db);
+    if (created === "inactive") throw new Error("token refused");
+    return { authorization: `Bearer ${created.token}` };
+  };
   const open = async (headers: Record<string, string>) => {
     const response = await app.request("/whoami", { headers });
     return { status: response.status, body: await response.json() };
@@ -153,6 +158,141 @@ describe.skipIf(!url || process.env.DATABASE_URL !== url)("deactivating a member
       expect(await credentials(f, f.both)).toEqual({ sessions: 0, tokens: 0 });
       expect(await open(await signIn(f, f.both)))
         .toEqual({ status: 200, body: { workspaceId: f.second } });
+    } finally {
+      await f.pool.end();
+    }
+  });
+
+  test("reactivation ends anything left from before it", async () => {
+    const f = await fixture();
+    try {
+      const leaveBehind = async () => {
+        await f.db.update(schema.workspaceMembers).set({ status: "inactive" })
+          .where(eq(schema.workspaceMembers.userId, f.member));
+        const session = await signIn(f, f.member);
+        await f.db.insert(schema.apiTokens).values({
+          userId: f.member, name: "old", prefix: "calpaca_old", tokenHash: crypto.randomUUID(),
+        });
+        return session;
+      };
+      const waysBack = [
+        () => setStatus(f, f.member, f.first, "active"),
+      ];
+      for (const bringBack of waysBack) {
+        const old = await leaveBehind();
+        expect(typeof await bringBack()).toBe("object");
+        expect(await credentials(f, f.member)).toEqual({ sessions: 0, tokens: 0 });
+        expect((await open(old)).status).toBe(401);
+        const fresh = await signIn(f, f.member);
+        expect((await open(fresh)).status).toBe(200);
+
+        // Saying "active" again to someone who already is changes nothing.
+        await bringBack();
+        expect((await open(fresh)).status).toBe(200);
+      }
+
+      // Their sessions open the first workspace, so the second leaves them be.
+      await setStatus(f, f.both, f.second, "inactive");
+      const session = await signIn(f, f.both);
+      await setStatus(f, f.both, f.second, "active");
+      expect((await open(session)).status).toBe(200);
+    } finally {
+      await f.pool.end();
+    }
+  });
+
+  /** Runs `first` and holds its transaction open until `second` is waiting for
+   * it, or has finished without waiting. */
+  async function overlap<A, B>(
+    f: Fixture, first: (tx: Tx) => Promise<A>, second: () => Promise<B>,
+  ) {
+    let running!: Promise<B>;
+    const before = await f.db.transaction(async (tx) => {
+      const result = await first(tx);
+      let settled = false;
+      running = second().finally(() => { settled = true; });
+      for (let tries = 0; tries < 200 && !settled; tries += 1) {
+        const waiting = await f.db.execute(sql`
+          select 1 from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`);
+        if (waiting.rows.length > 0) break;
+        await Bun.sleep(5);
+      }
+      return result;
+    });
+    return [before, await running] as const;
+  }
+
+  const slotAt = (hour: number) => ({
+    start: Temporal.Instant.from(`2027-05-03T${hour}:00Z`),
+    end: Temporal.Instant.from(`2027-05-03T${hour}:30Z`),
+  });
+  async function meeting(f: Fixture) {
+    const [eventType] = await f.db.insert(schema.eventTypes).values({
+      workspaceId: f.first, ownerUserId: f.owner, slug: "intro", title: "Intro", durationMinutes: 30,
+    }).returning();
+    await f.db.insert(schema.eventTypeHosts).values({ eventTypeId: eventType!.id, userId: f.member });
+    const hold = async (hour: number) => {
+      const held = await createHold(
+        eventType!.id, [f.member], slotAt(hour), Temporal.Duration.from({ minutes: 10 }), f.db,
+      );
+      if (!held.ok) throw new Error("hold refused");
+      return held.value.map((row) => row.id);
+    };
+    const confirm = (holdIds: string[], db: Fixture["db"] | Tx = f.db) => confirmHold(
+      holdIds, { email: "invitee@example.test", name: "Invitee", timezone: "UTC" }, db,
+    );
+    return { hold, confirm };
+  }
+
+  test("what starts during a deactivation waits for it and is refused", async () => {
+    const f = await fixture();
+    try {
+      const { hold, confirm } = await meeting(f);
+      const booked = await confirm(await hold(10));
+      if (!booked.ok) throw new Error("booking refused");
+      const [newBooking, move] = [await hold(12), await hold(14)];
+      const attempts = [
+        { run: () => createApiToken(f.member, f.first, "late", null, f.db), refused: "inactive" },
+        { run: () => confirm(newBooking), refused: { ok: false, error: { kind: "not_active" } } },
+        {
+          run: () => confirmReschedule(booked.value.bookingId, move, f.db),
+          refused: { ok: false, error: { kind: "not_active" } },
+        },
+      ];
+      for (const { run, refused } of attempts) {
+        const [, late] = await overlap(
+          f,
+          (tx) => updateManagedUser(f.owner, f.member, { status: "inactive" }, f.first, tx),
+          run as () => Promise<unknown>,
+        );
+        expect(late).toEqual(refused);
+        await setStatus(f, f.member, f.first, "active");
+      }
+      expect(await credentials(f, f.member)).toEqual({ sessions: 0, tokens: 0 });
+      const saved = await f.db.select().from(schema.bookings);
+      expect(saved.map((row) => row.startsAt.toISOString())).toEqual(["2027-05-03T10:00:00.000Z"]);
+    } finally {
+      await f.pool.end();
+    }
+  });
+
+  test("a deactivation waits for what is already under way", async () => {
+    const f = await fixture();
+    try {
+      const { hold, confirm } = await meeting(f);
+      const deactivate = () => setStatus(f, f.member, f.first, "inactive");
+      const [token] = await overlap(
+        f, (tx) => createApiToken(f.member, f.first, "early", null, tx), deactivate,
+      );
+      expect(token).not.toBe("inactive");
+      expect(await credentials(f, f.member)).toEqual({ sessions: 0, tokens: 0 });
+
+      await setStatus(f, f.member, f.first, "active");
+      const holdIds = await hold(10);
+      const [booked, after] = await overlap(f, (tx) => confirm(holdIds, tx), deactivate);
+      expect(booked.ok).toBe(true);
+      expect(after).toMatchObject({ status: "inactive" });
     } finally {
       await f.pool.end();
     }

@@ -231,11 +231,21 @@ export async function createUserInvitation(
   });
 }
 
-/** Deleted rather than suspended, so reactivating someone later does not bring
- * an old session or token back to life. */
 async function endAccess(userId: string, executor: Db): Promise<void> {
   await executor.delete(sessions).where(eq(sessions.userId, userId));
   await executor.delete(apiTokens).where(eq(apiTokens.userId, userId));
+}
+
+/**
+ * Sessions and tokens belong to the person, and open one workspace: their
+ * oldest active one. They end here unless that is a different workspace, whose
+ * access is not this one's to take away. Called while the membership is active:
+ * before a deactivation, and after a reactivation, so that anything left from
+ * before does not work again.
+ */
+async function endAccessTo(workspaceId: string, userId: string, tx: Db): Promise<void> {
+  const opens = await findActiveWorkspace(userId, tx);
+  if (!opens || opens.workspaceId === workspaceId) await endAccess(userId, tx);
 }
 
 export async function updateManagedUser(
@@ -264,7 +274,9 @@ export async function updateManagedUser(
         .where(and(
           eq(workspaceMembers.workspaceId, workspaceId),
           eq(workspaceMembers.userId, targetId),
-        ));
+        ))
+        // First, before any other lock: see lockActiveMemberIds.
+        .for("update", { of: workspaceMembers });
       if (!target) return "not_found";
       if (target.role === "owner" && actor !== "owner") return "forbidden";
       if (patch.role === "owner" && actor !== "owner") return "forbidden";
@@ -283,13 +295,7 @@ export async function updateManagedUser(
           ));
         if (!otherOwner) return "last_owner";
       }
-      // Sessions and tokens belong to the person, and open one workspace: their
-      // oldest active one. They end here unless that is a different workspace,
-      // whose access is not this one's to take away.
-      const opens = patch.status === "inactive" ? await findActiveWorkspace(targetId, tx) : null;
-      if (patch.status === "inactive" && (!opens || opens.workspaceId === workspaceId)) {
-        await endAccess(targetId, tx);
-      }
+      if (patch.status === "inactive") await endAccessTo(workspaceId, targetId, tx);
       const [membership] = await tx
         .update(workspaceMembers)
         .set(patch)
@@ -301,6 +307,9 @@ export async function updateManagedUser(
           role: workspaceMembers.role,
           status: workspaceMembers.status,
         });
+      if (patch.status === "active" && target.status === "inactive") {
+        await endAccessTo(workspaceId, targetId, tx);
+      }
       return { ...target, ...membership! };
     });
   }
@@ -339,7 +348,7 @@ export async function updateManagedUser(
         status: users.status,
         createdAt: users.createdAt,
       });
-    if (patch.status === "inactive") {
+    if (patch.status && patch.status !== target.status) {
       await endAccess(targetId, tx);
     }
     return updated!;

@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { getDb } from "./client";
 import * as schema from "./schema";
@@ -20,7 +20,33 @@ export async function activeMemberIds(
   executor: Db = getDb(),
 ): Promise<Set<string>> {
   if (userIds.length === 0) return new Set();
-  const rows = await executor
+  return new Set((await activeMembers(scope, userIds, executor)).map((row) => row.userId));
+}
+
+/**
+ * The same answer, held until the transaction ends: deactivating one of these
+ * people waits for it, and it waits for a deactivation already under way. The
+ * two can't end up waiting on each other: a deactivation locks the membership
+ * first, and after it only that person's sessions and tokens, which nothing
+ * holding this lock waits for.
+ */
+export async function lockActiveMemberIds(
+  scope: MemberScope,
+  userIds: readonly string[],
+  tx: Db,
+): Promise<Set<string>> {
+  if (userIds.length === 0) return new Set();
+  const rows = await activeMembers(scope, userIds, tx)
+    .for("share", { of: workspaceMembers });
+  return new Set(rows.map((row) => row.userId));
+}
+
+function activeMembers(
+  scope: MemberScope,
+  userIds: readonly string[],
+  executor: Db,
+) {
+  return executor
     .select({ userId: workspaceMembers.userId })
     .from(workspaceMembers)
     .innerJoin(users, eq(users.id, workspaceMembers.userId))
@@ -35,6 +61,6 @@ export async function activeMemberIds(
       inArray(workspaceMembers.userId, [...userIds]),
       eq(workspaceMembers.status, "active"),
       eq(users.status, "active"),
-    ));
-  return new Set(rows.map((row) => row.userId));
+    ))
+    .orderBy(asc(workspaceMembers.userId));
 }

@@ -23,7 +23,8 @@ authentication is described per operation.
 Sessions and tokens open the oldest workspace the person is an active member
 of. Someone who has been deactivated in every workspace they belonged to
 receives `403 account_inactive`. Deactivating them deletes the sessions and
-tokens that opened that workspace, so a reactivated person needs a new token.
+tokens that opened that workspace, and so does reactivating them, so a
+reactivated person needs a new token.
 
 Creating, pausing and deleting webhooks under `/api/me/webhooks` requires a
 workspace owner or admin; anyone else receives `403 forbidden`.

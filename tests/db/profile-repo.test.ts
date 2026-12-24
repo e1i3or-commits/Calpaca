@@ -24,7 +24,12 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("profile and API tokens", () => 
         name: "Kai",
         email: "kai@example.test",
       }).returning();
-      const created = await createApiToken(user!.id, "automation", null, db);
+      const [workspace] = await db.insert(schema.workspaces)
+        .values({ name: "Tokens", slug: `tokens-${crypto.randomUUID()}` }).returning();
+      await db.insert(schema.workspaceMembers)
+        .values({ workspaceId: workspace!.id, userId: user!.id });
+      const created = await createApiToken(user!.id, workspace!.id, "automation", null, db);
+      if (created === "inactive") throw new Error("token refused");
       const [stored] = await db
         .select()
         .from(schema.apiTokens)

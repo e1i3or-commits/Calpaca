@@ -106,11 +106,15 @@ export function createProfileRoutes(deps: ProfileDeps = defaultDeps) {
     if (!parsed.success) {
       return c.json({ error: "invalid_body", issues: parsed.error.issues }, 400);
     }
+    const user = c.get("user");
+    if (!user.workspaceId) return c.json({ error: "workspace_not_found" }, 404);
     const created = await deps.createApiToken(
-      c.get("user").id,
+      user.id,
+      user.workspaceId,
       parsed.data.name,
       parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null,
     );
+    if (created === "inactive") return c.json({ error: "account_inactive" }, 403);
     return c.json({
       token: created.token,
       record: serializeToken(created.record),

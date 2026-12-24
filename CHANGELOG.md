@@ -38,6 +38,9 @@ tracked with annotated Git tags named `v<version>`.
   refused with a clear message, their sessions end, and their API tokens are
   deleted, so they need new tokens if they are reactivated. Someone who also
   belongs to an older workspace keeps the sessions and tokens that open it.
+  Reactivating someone also starts them afresh: anything left from before is
+  removed, and they sign in again. A booking or token being created at the
+  same moment as a deactivation is either finished first or refused.
 
 - Only workspace owners and admins can add, pause or delete webhooks. Members
   can still list them.
