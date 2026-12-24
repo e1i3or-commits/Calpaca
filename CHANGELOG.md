@@ -44,6 +44,10 @@ tracked with annotated Git tags named `v<version>`.
 
 - Webhook subscriptions are matched by workspace for every kind of event.
 
+- A meeting moved in Google Calendar moves in Calpaca only while its organizer
+  is an active member of the workspace. Onboarding meeting notes are looked up
+  with the organizer's calendar under the same rule.
+
 - Inviting an email address that already has an account outside the workspace
   is refused with an explanation. Inviting or reactivating a former member of
   the workspace works as before.

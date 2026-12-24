@@ -551,6 +551,19 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("organizer calendar time reconci
    expect((await rebuildProjection(f.reserved.bookingId,f.db)).ok).toBe(true);
   }finally{await f.pool.end();}
  });
+ test("ignores a move by an organizer who is no longer an active member",async()=>{
+  const f=await calendarFixture();try{
+   const membership=eq(s.workspaceMembers.userId,f.connection.userId);
+   const startsAt=async()=>(await f.db.select().from(s.bookings).where(eq(s.bookings.id,f.reserved.bookingId)))[0]!.startsAt.toISOString();
+   await f.db.update(s.workspaceMembers).set({status:"inactive"}).where(membership);
+   await reconcileCalendarBookingTimes(f.connection.id,[f.google],f.db,f.observedAt);
+   expect(await startsAt()).toBe(f.occurrence.startsAt);
+   expect(await f.db.select().from(s.bookingCalendarObservations)).toHaveLength(0);
+   await f.db.update(s.workspaceMembers).set({status:"active"}).where(membership);
+   await reconcileCalendarBookingTimes(f.connection.id,[f.google],f.db,f.observedAt);
+   expect(await startsAt()).toBe(f.start.toISOString());
+  }finally{await f.pool.end();}
+ });
  test("ignores attendee copies and refuses wrong event identity without changing a booking",async()=>{
   const f=await calendarFixture();try{
    const [other]=await f.db.insert(s.calendarConnections).values({userId:f.ids[1]!,externalCalendarId:"primary"}).returning();
