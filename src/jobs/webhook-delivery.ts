@@ -23,7 +23,8 @@ import { signWebhook } from "../core/webhook/signature";
 //   fan-out   loads the booking once, builds the canonical body per matching
 //             endpoint, enqueues one delivery job each — so a slow endpoint
 //             never delays another, and retries POST identical bytes.
-//   delivery  signs (fresh timestamp per attempt) and POSTs; any non-2xx or
+//   delivery  confirms the event and the endpoint share a workspace, signs
+//             (fresh timestamp per attempt) and POSTs; any non-2xx or
 //             network failure throws so pg-boss retries with backoff.
 
 export type BookingWebhookKind =
@@ -51,6 +52,9 @@ const EVENT_NAME: Record<BookingWebhookKind, WebhookEventKind> = {
 
 export interface DeliveryJob {
   webhookId: string;
+  /** The workspace the event belongs to. Jobs queued by earlier versions don't
+   * carry it. */
+  workspaceId?: string;
   deliveryId: string;
   event: WebhookEventKind;
   body: string;
@@ -72,6 +76,7 @@ export async function fanOutSuggestionWebhooks(
     await deps.createWebhookDelivery({ id: deliveryId, webhookId: hook.id, event });
     return {
       webhookId: hook.id,
+      workspaceId: ctx.workspaceId,
       deliveryId,
       event,
       body: buildSuggestionWebhookBody({
@@ -109,6 +114,7 @@ export async function fanOutPollWebhooks(
     await deps.createWebhookDelivery({ id: deliveryId, webhookId: hook.id, event });
     return {
       webhookId: hook.id,
+      workspaceId,
       deliveryId,
       event,
       body: buildPollFinalizedWebhookBody({
@@ -168,6 +174,7 @@ export async function fanOutBookingWebhooks(
     await deps.createWebhookDelivery({ id: deliveryId, webhookId: hook.id, event });
     return {
       webhookId: hook.id,
+      workspaceId: ctx.workspaceId,
       deliveryId,
       event,
       body: buildWebhookBody({
@@ -204,8 +211,22 @@ export async function fanOutBookingWebhooks(
 
 const DELIVERY_TIMEOUT_MS = 10_000;
 
+/** The workspace of the booking, suggestion or poll a body describes, for jobs
+ * that don't name it. Null when the record is gone. */
+async function eventWorkspaceId(body: string): Promise<string | null> {
+  const { data } = JSON.parse(body) as {
+    data?: { booking?: { id: string }; suggestion?: { id: string }; poll?: { publicId: string } };
+  };
+  if (data?.booking) return (await getInviteContext(data.booking.id))?.workspaceId ?? null;
+  if (data?.suggestion) {
+    return (await getTimeSuggestionContext(data.suggestion.id))?.workspaceId ?? null;
+  }
+  return data?.poll ? getMeetingPollWorkspaceId(data.poll.publicId) : null;
+}
+
 export interface DeliveryDeps {
   readonly getWebhook: typeof getWebhook;
+  readonly eventWorkspaceId: (body: string) => Promise<string | null>;
   readonly recordAttempt: typeof recordWebhookDeliveryAttempt;
   readonly fetch: (
     input: string | URL | Request,
@@ -214,8 +235,9 @@ export interface DeliveryDeps {
   readonly nowMs: () => number;
 }
 
-const defaultDeliveryDeps: DeliveryDeps = {
+export const defaultDeliveryDeps: DeliveryDeps = {
   getWebhook: (id) => getWebhook(id),
+  eventWorkspaceId,
   recordAttempt: (id, outcome) => recordWebhookDeliveryAttempt(id, outcome),
   fetch: (input, init) => fetch(input, init),
   nowMs: () => Date.now(),
@@ -228,6 +250,18 @@ export async function deliverWebhook(
 ): Promise<void> {
   const hook = await deps.getWebhook(job.webhookId);
   if (!hook || !hook.active) return; // deleted/disabled since fan-out: drop silently
+
+  // An event is only sent to its own workspace. Trying again can't change the
+  // answer, so a refusal is recorded as final and doesn't throw.
+  const workspaceId = job.workspaceId ?? await deps.eventWorkspaceId(job.body);
+  if (workspaceId !== hook.workspaceId) {
+    const error = workspaceId
+      ? "Not sent: the event belongs to a different workspace"
+      : "Not sent: the event's workspace could not be confirmed";
+    await deps.recordAttempt(job.deliveryId, { delivered: false, exhausted: true, error });
+    console.error(`[jobs] webhook ${hook.id} delivery ${job.deliveryId}: ${error}`);
+    return;
+  }
 
   const exhausted = attempt.retryCount >= attempt.retryLimit;
   try {

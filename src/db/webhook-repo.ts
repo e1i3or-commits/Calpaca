@@ -53,9 +53,12 @@ export async function listWebhooks(executor: Db = getDb(), workspaceId?: string)
   return rows.map(toRow);
 }
 
-export async function getWebhook(id: string, executor: Db = getDb()): Promise<WebhookRow | null> {
+export async function getWebhook(
+  id: string,
+  executor: Db = getDb(),
+): Promise<(WebhookRow & { readonly workspaceId: string }) | null> {
   const [row] = await executor.select().from(webhooks).where(eq(webhooks.id, id));
-  return row ? toRow(row) : null;
+  return row ? { ...toRow(row), workspaceId: row.workspaceId } : null;
 }
 
 /** Secret is generated server-side and returned exactly once (on create);

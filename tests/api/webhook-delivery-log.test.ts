@@ -76,6 +76,7 @@ function fanOutDeps(pending: { id: string; webhookId: string; event: string }[])
 function deliveryJob(): DeliveryJob {
   return {
     webhookId: subscribed.id,
+    workspaceId: "workspace-1",
     deliveryId: "44444444-4444-4444-8444-444444444444",
     event: "booking.invite_delivered",
     body: "{}",
@@ -118,7 +119,8 @@ describe("webhook delivery log", () => {
   test("successful delivery records delivered with one attempt", async () => {
     const outcomes: unknown[] = [];
     const deps: DeliveryDeps = {
-      getWebhook: async () => subscribed,
+      getWebhook: async () => ({ ...subscribed, workspaceId: "workspace-1" }),
+      eventWorkspaceId: async () => { throw new Error("the job names its workspace"); },
       recordAttempt: async (_id, outcome) => {
         outcomes.push(outcome);
       },
@@ -136,7 +138,8 @@ describe("webhook delivery log", () => {
   test("non-2xx records status and remains pending before retries exhaust", async () => {
     const outcomes: unknown[] = [];
     const deps: DeliveryDeps = {
-      getWebhook: async () => subscribed,
+      getWebhook: async () => ({ ...subscribed, workspaceId: "workspace-1" }),
+      eventWorkspaceId: async () => { throw new Error("the job names its workspace"); },
       recordAttempt: async (_id, outcome) => {
         outcomes.push(outcome);
       },
