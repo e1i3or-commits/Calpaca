@@ -23,6 +23,7 @@ import {
   deleteSchedule,
   getEventTypeForAdmin,
   isTeamMember,
+  isWorkspaceTeam,
   isTeamAdmin,
   isAppAdmin,
   listEventTypesForUser,
@@ -109,11 +110,16 @@ export interface AdminDeps {
     creatorUserId: string;
     workspaceId?: string;
   }) => Promise<TeamRecord | "slug_taken">;
+  readonly isWorkspaceTeam: (teamId: string, workspaceId?: string) => Promise<boolean>;
   readonly isTeamMember: (teamId: string, userId: string) => Promise<boolean>;
   readonly isTeamAdmin: (teamId: string, userId: string) => Promise<boolean>;
   readonly isAppAdmin: (userId: string, workspaceId?: string) => Promise<boolean>;
   readonly listTeamMembers: (teamId: string) => Promise<TeamMemberRecord[]>;
-  readonly addTeamMember: (teamId: string, userId: string) => Promise<void>;
+  readonly addTeamMember: (
+    teamId: string,
+    userId: string,
+    workspaceId?: string,
+  ) => Promise<"added" | "not_active_member">;
   readonly removeTeamMember: (
     teamId: string,
     userId: string,
@@ -212,11 +218,12 @@ const defaultDeps: AdminDeps = {
   listTeamsForUser: (userId, workspaceId) =>
     listTeamsForUser(userId, undefined, workspaceId),
   createTeam: (input) => createTeam(input),
+  isWorkspaceTeam: (teamId, workspaceId) => isWorkspaceTeam(teamId, workspaceId),
   isTeamMember: (teamId, userId) => isTeamMember(teamId, userId),
   isTeamAdmin: (teamId, userId) => isTeamAdmin(teamId, userId),
   isAppAdmin: (userId, workspaceId) => isAppAdmin(userId, undefined, workspaceId),
   listTeamMembers: (teamId) => listTeamMembers(teamId),
-  addTeamMember: (teamId, userId) => addTeamMember(teamId, userId),
+  addTeamMember: (teamId, userId, workspaceId) => addTeamMember(teamId, userId, workspaceId),
   removeTeamMember: (teamId, userId) => removeTeamMember(teamId, userId),
   updateTeamMemberAdmin: (teamId, userId, isAdmin) =>
     updateTeamMemberAdmin(teamId, userId, isAdmin),
@@ -745,6 +752,16 @@ export function createAdminRoutes(deps: AdminDeps = defaultDeps): Hono<AuthEnv> 
 
   // ---- teams ----
 
+  /** A team is open to its own members, or its admins for a change, and to
+   * workspace admins, always within the signed-in person's workspace. */
+  const mayUseTeam = async (
+    teamId: string,
+    user: { id: string; workspaceId?: string },
+    isAllowed: AdminDeps["isTeamMember"],
+  ): Promise<boolean> =>
+    await deps.isWorkspaceTeam(teamId, user.workspaceId)
+    && (await isAllowed(teamId, user.id) || await deps.isAppAdmin(user.id, user.workspaceId));
+
   router.get("/api/me/teams", async (c) => {
     const user = c.get("user");
     return c.json({ teams: await deps.listTeamsForUser(user.id, user.workspaceId) });
@@ -765,11 +782,7 @@ export function createAdminRoutes(deps: AdminDeps = defaultDeps): Hono<AuthEnv> 
 
   router.get("/api/me/teams/:id/members", async (c) => {
     const teamId = c.req.param("id");
-    const userId = c.get("user").id;
-    if (
-      !(await deps.isTeamMember(teamId, userId))
-      && !(await deps.isAppAdmin(userId, c.get("user").workspaceId))
-    ) {
+    if (!(await mayUseTeam(teamId, c.get("user"), deps.isTeamMember))) {
       return c.json({ error: "team_not_found" }, 404);
     }
     return c.json({ members: await deps.listTeamMembers(teamId) });
@@ -777,26 +790,19 @@ export function createAdminRoutes(deps: AdminDeps = defaultDeps): Hono<AuthEnv> 
 
   router.post("/api/me/teams/:id/members", async (c) => {
     const teamId = c.req.param("id");
-    const userId = c.get("user").id;
-    if (
-      !(await deps.isTeamAdmin(teamId, userId))
-      && !(await deps.isAppAdmin(userId, c.get("user").workspaceId))
-    ) {
+    if (!(await mayUseTeam(teamId, c.get("user"), deps.isTeamAdmin))) {
       return c.json({ error: "team_not_found" }, 404);
     }
     const parsed = memberBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "invalid_body", issues: parsed.error.issues }, 400);
-    await deps.addTeamMember(teamId, parsed.data.userId);
+    const added = await deps.addTeamMember(teamId, parsed.data.userId, c.get("user").workspaceId);
+    if (added === "not_active_member") return c.json({ error: added }, 400);
     return c.json({ ok: true }, 201);
   });
 
   router.delete("/api/me/teams/:id/members/:userId", async (c) => {
     const teamId = c.req.param("id");
-    const actorId = c.get("user").id;
-    if (
-      !(await deps.isTeamAdmin(teamId, actorId))
-      && !(await deps.isAppAdmin(actorId, c.get("user").workspaceId))
-    ) {
+    if (!(await mayUseTeam(teamId, c.get("user"), deps.isTeamAdmin))) {
       return c.json({ error: "team_not_found" }, 404);
     }
     const removed = await deps.removeTeamMember(teamId, c.req.param("userId"));
@@ -807,11 +813,7 @@ export function createAdminRoutes(deps: AdminDeps = defaultDeps): Hono<AuthEnv> 
 
   router.patch("/api/me/teams/:id/members/:userId", async (c) => {
     const teamId = c.req.param("id");
-    const actorId = c.get("user").id;
-    if (
-      !(await deps.isTeamAdmin(teamId, actorId))
-      && !(await deps.isAppAdmin(actorId, c.get("user").workspaceId))
-    ) {
+    if (!(await mayUseTeam(teamId, c.get("user"), deps.isTeamAdmin))) {
       return c.json({ error: "team_not_found" }, 404);
     }
     const parsed = memberRoleBodySchema.safeParse(await c.req.json().catch(() => null));
@@ -849,8 +851,7 @@ export function createAdminRoutes(deps: AdminDeps = defaultDeps): Hono<AuthEnv> 
     user: { id: string; workspaceId?: string },
   ): Promise<boolean> => {
     if (!teamId) return true;
-    return await deps.isTeamMember(teamId, user.id)
-      || await deps.isAppAdmin(user.id, user.workspaceId);
+    return mayUseTeam(teamId, user, deps.isTeamMember);
   };
 
   router.get("/api/me/theme-options", (c) => {

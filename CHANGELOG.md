@@ -48,6 +48,9 @@ tracked with annotated Git tags named `v<version>`.
   is an active member of the workspace. Onboarding meeting notes are looked up
   with the organizer's calendar under the same rule.
 
+- Teams are managed only from the workspace they belong to, and only active
+  members of that workspace can be added to them.
+
 - Inviting an email address that already has an account outside the workspace
   is refused with an explanation. Inviting or reactivating a former member of
   the workspace works as before.

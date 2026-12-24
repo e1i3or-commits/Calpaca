@@ -250,6 +250,20 @@ export async function isAppAdmin(
   return row?.status === "active" && (row.role === "owner" || row.role === "admin");
 }
 
+/** Teams are only ever reached from the workspace they belong to. */
+export async function isWorkspaceTeam(
+  teamId: string,
+  workspaceId: string | undefined,
+  executor: Db = getDb(),
+): Promise<boolean> {
+  if (!workspaceId) return false;
+  const [row] = await executor
+    .select({ id: teams.id })
+    .from(teams)
+    .where(and(eq(teams.id, teamId), eq(teams.workspaceId, workspaceId)));
+  return row !== undefined;
+}
+
 export async function isTeamMember(teamId: string, userId: string, executor: Db = getDb()): Promise<boolean> {
   const [row] = await executor
     .select({ userId: teamMembers.userId })
@@ -302,9 +316,15 @@ export async function listTeamMembers(teamId: string, executor: Db = getDb()): P
 export async function addTeamMember(
   teamId: string,
   userId: string,
+  workspaceId: string | undefined,
   executor: Db = getDb(),
-): Promise<void> {
+): Promise<"added" | "not_active_member"> {
+  const active = workspaceId
+    ? await activeMemberIds({ workspaceId }, [userId], executor)
+    : new Set<string>();
+  if (!active.has(userId)) return "not_active_member";
   await executor.insert(teamMembers).values({ teamId, userId }).onConflictDoNothing();
+  return "added";
 }
 
 export async function removeTeamMember(

@@ -9,6 +9,7 @@ export const ERROR_TEXT: Record<string, string> = {
   event_type_in_use: "This event type has bookings; it can't be deleted.",
   invalid_body: "Some fields are invalid. Check the form.",
   team_not_found: "Team not found.",
+  not_active_member: "That person is not an active member of this workspace. Choose someone else.",
   last_team_admin: "Promote another member before removing or demoting the final team admin.",
   form_not_found: "Routing form not found.",
   folder_name_taken: "A folder with that name already exists.",
