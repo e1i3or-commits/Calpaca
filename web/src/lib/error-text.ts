@@ -13,6 +13,7 @@ export const ERROR_TEXT: Record<string, string> = {
   form_not_found: "Routing form not found.",
   folder_name_taken: "A folder with that name already exists.",
   folder_not_found: "Folder not found.",
+  account_inactive: "This account is not active. Ask a workspace owner to re-enable it.",
   host_not_active_member: "A host you added is not an active member of this workspace. Choose someone else.",
   forward_target_not_active: "The person you forward to is not an active member of this workspace. Choose someone else.",
   account_in_other_workspace: "This email already has a Calpaca account outside this workspace, so it can't be added here. Invite a different email address.",

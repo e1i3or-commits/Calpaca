@@ -4278,7 +4278,7 @@ function UserManagementPanel() {
   ) => {
     if (
       patch.status === "inactive"
-      && !window.confirm(`Deactivate ${user.name} (${user.email})? Their active sessions will end immediately.`)
+      && !window.confirm(`Deactivate ${user.name} (${user.email})? They lose access to this workspace immediately, including through API tokens.`)
     ) return;
     setError(null);
     try {

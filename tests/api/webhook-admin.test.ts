@@ -13,7 +13,9 @@ const row: WebhookRow = {
 function makeDeps(overrides: Partial<WebhookAdminDeps> = {}): WebhookAdminDeps {
   return {
     requireAuth: async (c, next) => {
-      c.set("user", { id: "u-1", email: "host@example.test", name: "Host" });
+      c.set("user", {
+        id: "u-1", email: "host@example.test", name: "Host", workspaceRole: "admin",
+      });
       await next();
     },
     listWebhooks: async () => [row],
@@ -31,6 +33,42 @@ describe("webhook admin routes", () => {
     );
     expect((await router.request("/api/me/webhooks")).status).toBe(401);
     expect((await router.request("/api/me/webhooks/wh-1", { method: "DELETE" })).status).toBe(401);
+  });
+
+  test("only owners and admins change webhooks; members can list them", async () => {
+    const changes: string[] = [];
+    const as = (workspaceRole?: "owner" | "admin" | "member") => createWebhookAdminRoutes(makeDeps({
+      requireAuth: async (c, next) => {
+        c.set("user", { id: "u-1", email: "host@example.test", name: "Host", workspaceRole });
+        await next();
+      },
+      createWebhook: async (input) => { changes.push("create"); return { ...row, ...input }; },
+      setWebhookActive: async (_id, active) => { changes.push("toggle"); return { ...row, active }; },
+      deleteWebhook: async () => { changes.push("delete"); return true; },
+    }));
+    const attempt = async (router: ReturnType<typeof as>) => {
+      const responses = [
+        await router.request("/api/me/webhooks", {
+          method: "POST",
+          body: JSON.stringify({ url: "https://n8n.example.test/hook", events: ["*"] }),
+        }),
+        await router.request("/api/me/webhooks/wh-1", {
+          method: "PATCH",
+          body: JSON.stringify({ active: false }),
+        }),
+        await router.request("/api/me/webhooks/wh-1", { method: "DELETE" }),
+      ];
+      return responses.map((response) => response.status);
+    };
+
+    expect(await attempt(as("member"))).toEqual([403, 403, 403]);
+    expect(await attempt(as(undefined))).toEqual([403, 403, 403]);
+    expect(changes).toEqual([]);
+    expect((await as("member").request("/api/me/webhooks")).status).toBe(200);
+
+    expect(await attempt(as("admin"))).toEqual([201, 200, 200]);
+    expect(await attempt(as("owner"))).toEqual([201, 200, 200]);
+    expect(changes).toHaveLength(6);
   });
 
   test("list redacts the secret", async () => {

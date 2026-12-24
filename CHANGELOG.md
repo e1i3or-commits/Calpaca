@@ -34,6 +34,14 @@ tracked with annotated Git tags named `v<version>`.
   be cancelled but not moved, and their calendar is no longer updated: the
   invitee gets the change by email.
 
+- Deactivating someone now ends their access to the workspace. They are
+  refused with a clear message, their sessions end, and their API tokens are
+  deleted, so they need new tokens if they are reactivated. Someone who also
+  belongs to an older workspace keeps the sessions and tokens that open it.
+
+- Only workspace owners and admins can add, pause or delete webhooks. Members
+  can still list them.
+
 - Inviting an email address that already has an account outside the workspace
   is refused with an explanation. Inviting or reactivating a former member of
   the workspace works as before.

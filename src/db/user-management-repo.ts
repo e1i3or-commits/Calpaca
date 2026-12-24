@@ -2,7 +2,9 @@ import { and, asc, eq, ne, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { getDb } from "./client";
 import * as schema from "./schema";
+import { findActiveWorkspace } from "./workspace-repo";
 import {
+  apiTokens,
   sessions,
   userInvitations,
   users,
@@ -229,6 +231,13 @@ export async function createUserInvitation(
   });
 }
 
+/** Deleted rather than suspended, so reactivating someone later does not bring
+ * an old session or token back to life. */
+async function endAccess(userId: string, executor: Db): Promise<void> {
+  await executor.delete(sessions).where(eq(sessions.userId, userId));
+  await executor.delete(apiTokens).where(eq(apiTokens.userId, userId));
+}
+
 export async function updateManagedUser(
   actorId: string,
   targetId: string,
@@ -273,6 +282,13 @@ export async function updateManagedUser(
             ne(workspaceMembers.userId, targetId),
           ));
         if (!otherOwner) return "last_owner";
+      }
+      // Sessions and tokens belong to the person, and open one workspace: their
+      // oldest active one. They end here unless that is a different workspace,
+      // whose access is not this one's to take away.
+      const opens = patch.status === "inactive" ? await findActiveWorkspace(targetId, tx) : null;
+      if (patch.status === "inactive" && (!opens || opens.workspaceId === workspaceId)) {
+        await endAccess(targetId, tx);
       }
       const [membership] = await tx
         .update(workspaceMembers)
@@ -324,7 +340,7 @@ export async function updateManagedUser(
         createdAt: users.createdAt,
       });
     if (patch.status === "inactive") {
-      await tx.delete(sessions).where(eq(sessions.userId, targetId));
+      await endAccess(targetId, tx);
     }
     return updated!;
   });

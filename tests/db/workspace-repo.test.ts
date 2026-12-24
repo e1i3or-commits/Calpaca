@@ -30,6 +30,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("workspace repository", () => {
 
       const ownerWorkspace = await ensureWorkspaceForUser(owner!.id, db);
       const memberWorkspace = await ensureWorkspaceForUser(member!.id, db);
+      if (ownerWorkspace === "inactive" || memberWorkspace === "inactive") throw new Error("refused");
       expect(memberWorkspace.workspaceId).toBe(ownerWorkspace.workspaceId);
       expect(ownerWorkspace.role).toBe("owner");
       expect(memberWorkspace.role).toBe("member");
@@ -87,6 +88,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("workspace repository", () => {
       ]).returning();
       const first = await ensureWorkspaceForUser(one!.id, db);
       const second = await ensureWorkspaceForUser(two!.id, db);
+      if (first === "inactive" || second === "inactive") throw new Error("refused");
       expect(first.workspaceId).not.toBe(second.workspaceId);
       expect(first.role).toBe("owner");
       expect(second.role).toBe("owner");

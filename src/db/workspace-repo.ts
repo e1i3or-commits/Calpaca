@@ -20,18 +20,51 @@ function installationPlan(): WorkspacePlan {
   return process.env.CALPACA_DEPLOYMENT_MODE === "hosted" ? "free" : "self_hosted";
 }
 
-export async function ensureWorkspaceForUser(userId: string, executor: Db = getDb()) {
+export interface WorkspaceAccess {
+  readonly workspaceId: string;
+  readonly role: "owner" | "admin" | "member";
+}
+
+/** The workspace a person's sessions and API tokens open: the oldest one they
+ * are an active member of. */
+export async function findActiveWorkspace(
+  userId: string,
+  executor: Db = getDb(),
+): Promise<WorkspaceAccess | null> {
+  const [membership] = await executor
+    .select({
+      workspaceId: workspaceMembers.workspaceId,
+      role: workspaceMembers.role,
+    })
+    .from(workspaceMembers)
+    .where(and(
+      eq(workspaceMembers.userId, userId),
+      eq(workspaceMembers.status, "active"),
+    ))
+    .orderBy(asc(workspaceMembers.createdAt))
+    .limit(1);
+  return membership ?? null;
+}
+
+/**
+ * Resolves the workspace a signed-in person works in, creating one on their
+ * first visit. "inactive" means they have been deactivated everywhere they
+ * belonged: callers must refuse them, and nothing is created, because a new
+ * membership would undo the deactivation.
+ */
+export async function ensureWorkspaceForUser(
+  userId: string,
+  executor: Db = getDb(),
+): Promise<WorkspaceAccess | "inactive"> {
   return executor.transaction(async (tx) => {
-    const [existing] = await tx
-      .select({
-        workspaceId: workspaceMembers.workspaceId,
-        role: workspaceMembers.role,
-      })
+    const active = await findActiveWorkspace(userId, tx);
+    if (active) return active;
+    const [former] = await tx
+      .select({ workspaceId: workspaceMembers.workspaceId })
       .from(workspaceMembers)
       .where(eq(workspaceMembers.userId, userId))
-      .orderBy(asc(workspaceMembers.createdAt))
       .limit(1);
-    if (existing) return existing;
+    if (former) return "inactive";
 
     const [user] = await tx
       .select({ role: users.appRole, name: users.name, email: users.email })
