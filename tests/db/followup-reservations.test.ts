@@ -27,6 +27,8 @@ import {listEndedFollowups,listEndedFollowupsPage} from "../../src/db/onboarding
 import {getEngagementSeries,listEngagementSeries} from "../../src/db/engagement-series-repo";
 import {updateManagedUser} from "../../src/db/user-management-repo";
 import {overlap,type Db} from "./overlap";
+import {createWebhook,createWebhookDelivery,getEventWorkspaceId,getWebhook,listWebhookDeliveries,recordWebhookDeliveryAttempt} from "../../src/db/webhook-repo";
+import {deliverWebhook} from "../../src/jobs/webhook-delivery";
 async function fixture() {
  const pool=new Pool({connectionString:process.env.TEST_DATABASE_URL}),db=drizzle(pool,{schema:s});
  await migrate(db,{migrationsFolder:"drizzle"});await db.execute(sql`truncate table ${s.users}, ${s.workspaces} restart identity cascade`);await db.delete(s.kickoffDeliveryWorker);
@@ -577,6 +579,18 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("organizer calendar time reconci
    const [booking]=await f.db.select().from(s.bookings).where(eq(s.bookings.id,f.reserved.bookingId));
    expect(booking!.startsAt.toISOString()).toBe(first==="deactivation"?f.occurrence.startsAt:f.start.toISOString());
    expect(waited).toBe(true);
+  }finally{await f.pool.end();}
+ });
+ test("an older webhook delivery is sent after the meeting's roster has changed",async()=>{
+  const f=await calendarFixture();try{
+   await f.db.update(s.bookings).set({hostUserIds:[f.connection.userId]}).where(eq(s.bookings.id,f.reserved.bookingId));
+   await expect(getInviteContext(f.reserved.bookingId,f.db)).rejects.toThrow("roster_unavailable");
+   const hook=await createWebhook({url:"https://hook.example.test",events:["*"]},f.db,f.ws),deliveryId=crypto.randomUUID();
+   await createWebhookDelivery({id:deliveryId,webhookId:hook.id,event:"booking.created"},f.db);
+   await deliverWebhook({webhookId:hook.id,deliveryId,event:"booking.created",body:JSON.stringify({data:{booking:{id:f.reserved.bookingId}}})},{retryCount:0,retryLimit:8},{
+    getWebhook:id=>getWebhook(id,f.db),getEventWorkspaceId:body=>getEventWorkspaceId(body,f.db),recordAttempt:(id,outcome)=>recordWebhookDeliveryAttempt(id,outcome,f.db),
+    fetch:async()=>new Response(null,{status:204}),nowMs:()=>Date.now()});
+   expect(await listWebhookDeliveries(hook.id,5,f.db)).toMatchObject([{status:"delivered",attempts:1}]);
   }finally{await f.pool.end();}
  });
  test("ignores attendee copies and refuses wrong event identity without changing a booking",async()=>{

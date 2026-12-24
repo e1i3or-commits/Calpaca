@@ -49,7 +49,8 @@ tracked with annotated Git tags named `v<version>`.
 
 - Webhook subscriptions are matched by workspace for every kind of event. This is
   confirmed again just before sending. A delivery whose workspace doesn't match,
-  or can't be confirmed, is marked as failed with the reason and not retried.
+  or can't be confirmed, is marked as failed with the reason and not retried. A
+  delivery that has succeeded stays marked as delivered.
 
 - A meeting moved in Google Calendar moves in Calpaca only while its organizer
   is an active member of the workspace. Onboarding meeting notes are looked up

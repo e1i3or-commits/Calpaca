@@ -152,6 +152,8 @@ describe.skipIf(!url || process.env.DATABASE_URL !== url)("webhook fan-out", () 
       // Nothing left to tell which workspace the event came from.
       const unknown = refused("Not sent: the event's workspace could not be confirmed");
       const orphans = await fanOutAll(f.first);
+      const done = await fanOutAll(f.first);
+      for (const job of done) expect(await attempt(older(job))).toEqual(delivered);
       await f.db.delete(schema.bookings).where(eq(schema.bookings.id, f.first.booking));
       await f.db.delete(schema.timeSuggestions)
         .where(eq(schema.timeSuggestions.id, f.first.suggestion));
@@ -159,6 +161,12 @@ describe.skipIf(!url || process.env.DATABASE_URL !== url)("webhook fan-out", () 
       for (const job of orphans) {
         expect(await attempt(older(job))).toEqual(unknown);
       }
+      // One that already succeeded stays delivered if its job runs again.
+      for (const job of done) {
+        expect(await attempt(older(job))).toEqual({ ...delivered, sent: [] });
+      }
+      status = 503;
+      expect(await attempt(done[0]!)).toMatchObject({ status: "delivered", error: null });
     } finally {
       await f.pool.end();
     }

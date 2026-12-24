@@ -120,7 +120,7 @@ describe("webhook delivery log", () => {
     const outcomes: unknown[] = [];
     const deps: DeliveryDeps = {
       getWebhook: async () => ({ ...subscribed, workspaceId: "workspace-1" }),
-      eventWorkspaceId: async () => { throw new Error("the job names its workspace"); },
+      getEventWorkspaceId: async () => { throw new Error("the job names its workspace"); },
       recordAttempt: async (_id, outcome) => {
         outcomes.push(outcome);
       },
@@ -139,7 +139,7 @@ describe("webhook delivery log", () => {
     const outcomes: unknown[] = [];
     const deps: DeliveryDeps = {
       getWebhook: async () => ({ ...subscribed, workspaceId: "workspace-1" }),
-      eventWorkspaceId: async () => { throw new Error("the job names its workspace"); },
+      getEventWorkspaceId: async () => { throw new Error("the job names its workspace"); },
       recordAttempt: async (_id, outcome) => {
         outcomes.push(outcome);
       },
@@ -157,6 +157,29 @@ describe("webhook delivery log", () => {
         httpStatus: 503,
         error: "HTTP 503",
       },
+    ]);
+  });
+
+  test("a workspace lookup that fails is recorded and retried", async () => {
+    const outcomes: unknown[] = [];
+    const deps: DeliveryDeps = {
+      getWebhook: async () => ({ ...subscribed, workspaceId: "workspace-1" }),
+      getEventWorkspaceId: async () => { throw new Error("lookup failed"); },
+      recordAttempt: async (_id, outcome) => {
+        outcomes.push(outcome);
+      },
+      fetch: async () => { throw new Error("nothing should be sent"); },
+      nowMs: () => 1_800_000_000_000,
+    };
+    const older = { ...deliveryJob(), workspaceId: undefined };
+
+    for (const retryCount of [0, 8]) {
+      await expect(deliverWebhook(older, { retryCount, retryLimit: 8 }, deps))
+        .rejects.toThrow("lookup failed");
+    }
+    expect(outcomes).toEqual([
+      { delivered: false, exhausted: false, error: "lookup failed" },
+      { delivered: false, exhausted: true, error: "lookup failed" },
     ]);
   });
 
