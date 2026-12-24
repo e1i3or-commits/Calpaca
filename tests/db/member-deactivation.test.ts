@@ -128,6 +128,44 @@ describe.skipIf(!url || process.env.DATABASE_URL !== url)("deactivating a member
     }
   });
 
+  test("memberships from the same moment always open the same workspace", async () => {
+    const f = await fixture();
+    try {
+      const [low, high] = [f.first, f.second].sort();
+      for (const order of [[low!, high!], [high!, low!]]) {
+        await f.db.delete(schema.workspaceMembers)
+          .where(eq(schema.workspaceMembers.userId, f.both));
+        for (const workspaceId of order) {
+          await f.db.insert(schema.workspaceMembers).values({
+            workspaceId, userId: f.both, createdAt: new Date("2027-01-01T00:00Z"),
+          });
+        }
+        expect(await ensureWorkspaceForUser(f.both, f.db)).toMatchObject({ workspaceId: low! });
+      }
+    } finally {
+      await f.pool.end();
+    }
+  });
+
+  test("the demo seed stops for someone who has been deactivated", async () => {
+    const f = await fixture();
+    try {
+      const seed = async () => {
+        const run = Bun.spawn(["bun", "run", "scripts-dev/seed-demo.ts"], {
+          env: { ...process.env, SEED_EMAIL: "member@example.test", DISABLE_JOBS: "1" },
+          stdout: "ignore", stderr: "ignore",
+        });
+        return { code: await run.exited, eventTypes: (await f.db.select().from(schema.eventTypes)).length };
+      };
+      await setStatus(f, f.member, f.first, "inactive");
+      expect(await seed()).toEqual({ code: 1, eventTypes: 0 });
+      await setStatus(f, f.member, f.first, "active");
+      expect(await seed()).toEqual({ code: 0, eventTypes: 1 });
+    } finally {
+      await f.pool.end();
+    }
+  });
+
   test("changing a role keeps the person signed in", async () => {
     const f = await fixture();
     try {

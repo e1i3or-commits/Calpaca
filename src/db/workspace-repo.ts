@@ -41,7 +41,7 @@ export async function findActiveWorkspace(
       eq(workspaceMembers.userId, userId),
       eq(workspaceMembers.status, "active"),
     ))
-    .orderBy(asc(workspaceMembers.createdAt))
+    .orderBy(asc(workspaceMembers.createdAt), asc(workspaceMembers.workspaceId))
     .limit(1);
   return membership ?? null;
 }

@@ -17,7 +17,10 @@ if (!user) {
 }
 
 // Only an active workspace member can be booked; sign-in would do this too.
-await ensureWorkspaceForUser(user.id);
+if (await ensureWorkspaceForUser(user.id) === "inactive") {
+  console.error(`${email} has been deactivated, so nobody could book them. Reactivate them first.`);
+  process.exit(1);
+}
 
 const weekdays = [1, 2, 3, 4, 5].map((dow) => ({ dow, start: "09:00", end: "17:00" }));
 let [schedule] = await db.select().from(schedules).where(eq(schedules.userId, user.id));
